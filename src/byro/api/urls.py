@@ -7,6 +7,7 @@ from .views import (
     MemberMailViewSet,
     MembershipViewSet,
     MemberViewSet,
+    OutboxViewSet,
 )
 
 app_name = "api"
@@ -21,7 +22,10 @@ membership_detail = MembershipViewSet.as_view(
 document_list = MemberDocumentViewSet.as_view({"get": "list", "post": "create"})
 document_detail = MemberDocumentViewSet.as_view({"get": "retrieve"})
 mail_list = MemberMailViewSet.as_view({"get": "list", "post": "create"})
-mail_detail = MemberMailViewSet.as_view({"get": "retrieve"})
+mail_detail = MemberMailViewSet.as_view({"get": "retrieve", "delete": "destroy"})
+outbox_list = OutboxViewSet.as_view({"get": "list"})
+outbox_send = OutboxViewSet.as_view({"post": "send"})
+outbox_delete = OutboxViewSet.as_view({"post": "delete"})
 mail_send = MemberMailViewSet.as_view({"post": "send"})
 
 urlpatterns = router.urls + [
@@ -56,6 +60,9 @@ urlpatterns = router.urls + [
         mail_send,
         name="member-mails-send",
     ),
+    path("mails/outbox/", outbox_list, name="outbox-list"),
+    path("mails/outbox/send/", outbox_send, name="outbox-send"),
+    path("mails/outbox/delete/", outbox_delete, name="outbox-delete"),
     path(
         "schema/",
         SpectacularAPIView.as_view(permission_classes=[], authentication_classes=[]),

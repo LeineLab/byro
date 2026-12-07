@@ -48,7 +48,10 @@ endpoints for the superuser-only functions (settings, user management, log).
 | `/api/v1/members/<id>/documents/` | GET, POST | list a member's documents, upload a new one (see below) |
 | `/api/v1/members/<id>/documents/<id>/` | GET | read the metadata of one document |
 | `/api/v1/members/<id>/mails/` | GET, POST | list the mails to a member, create one (outbox or send at once, see below) |
-| `/api/v1/members/<id>/mails/<id>/` | GET | read one mail |
+| `/api/v1/members/<id>/mails/<id>/` | GET, DELETE | read one mail, delete an unsent one |
+| `/api/v1/mails/outbox/` | GET | list all mails that wait in the outbox |
+| `/api/v1/mails/outbox/send/` | POST | send the outbox or selected mails (see below) |
+| `/api/v1/mails/outbox/delete/` | POST | delete selected mails from the outbox (see below) |
 | `/api/v1/members/<id>/mails/<id>/send/` | POST | send a mail from the outbox |
 
 **There is no delete method for members themselves** (`DELETE
@@ -183,8 +186,25 @@ and `sent` (time of sending or `null`).
 If sending fails, the answer is `502` with `error` and the `mail`. The mail
 stays in the outbox, and `.../send/` can try again. Sending a mail that was
 sent already answers `409`. Sent mails cannot be changed, and there is no
-change or delete method: use the Office for that. An unknown member and a mail
+change method: use the Office for that. An unknown member and a mail
 of another member answer `404`.
+
+### Outbox
+
+`/api/v1/mails/outbox/` lists the unsent mails of all recipients, with
+`to_type` and `recipient` in addition to the mail fields.
+
+`POST /api/v1/mails/outbox/send/` sends the mails of the outbox. An optional
+`ids` list limits it to those mails. Every mail is sent on its own, so one
+that fails does not stop the others. The answer is `200` with `sent` (ids),
+`failed` (`id` and `error`) and `not_found` (ids that are not in the outbox,
+for example because they were sent already). Failed mails stay in the outbox.
+
+`POST /api/v1/mails/outbox/delete/` deletes the mails with the given `ids`
+for good; the list is required, there is no "delete everything". The answer
+has `deleted` and `not_found`. `DELETE /api/v1/members/<id>/mails/<id>/`
+deletes a single one. Sent mails are never deleted: the bulk endpoint lists
+them as `not_found`, the single one answers `409`.
 
 ## Architecture
 

@@ -183,3 +183,110 @@ def test_unknown_member_is_404_and_anonymous_is_401(api_client, member):
     api_client.credentials()
     assert api_client.get(list_url(member.pk + 999)).status_code == 401
     assert api_client.post(list_url(member.pk), PAYLOAD).status_code == 401
+
+
+def outbox_url(name=""):
+    return reverse(f"api:outbox-{name}" if name else "api:outbox-list")
+
+
+def make_mail(member, **kwargs):
+    mail = EMail.for_member(member, **{**PAYLOAD, **kwargs})
+    mail.save()
+    return mail
+
+
+@pytest.mark.django_db
+def test_delete_unsent_mail(api_client, member, other_member):
+    mail = make_mail(member)
+    foreign = make_mail(other_member)
+
+    assert api_client.delete(detail_url(member.pk, foreign.pk)).status_code == 404
+    assert api_client.delete(detail_url(member.pk, mail.pk)).status_code == 204
+    assert list(EMail.objects.all()) == [foreign]
+
+
+@pytest.mark.django_db
+def test_sent_mail_cannot_be_deleted(api_client, member):
+    mail = make_mail(member)
+    mail.send()
+
+    assert api_client.delete(detail_url(member.pk, mail.pk)).status_code == 409
+    assert EMail.objects.filter(pk=mail.pk).exists()
+
+
+@pytest.mark.django_db
+def test_outbox_lists_only_unsent_mails_of_everybody(
+    api_client, member, other_member
+):
+    first = make_mail(member)
+    second = make_mail(other_member)
+    make_mail(member).send()
+
+    results = api_client.get(outbox_url()).json()["results"]
+
+    assert [m["id"] for m in results] == [first.pk, second.pk]
+    assert results[0]["to_type"] == "member"
+    assert member.email in results[0]["recipient"]
+
+
+@pytest.mark.django_db
+def test_bulk_send_all_or_selected(api_client, member, other_member):
+    first = make_mail(member)
+    second = make_mail(other_member)
+
+    response = api_client.post(outbox_url("send"), {"ids": [first.pk, 9999]}, format="json")
+    assert response.json() == {"sent": [first.pk], "failed": [], "not_found": [9999]}
+    assert len(django_mail.outbox) == 1
+
+    response = api_client.post(outbox_url("send"), {}, format="json")
+    assert response.json()["sent"] == [second.pk]
+    assert len(django_mail.outbox) == 2
+
+    response = api_client.post(outbox_url("send"), {}, format="json")
+    assert response.json() == {"sent": [], "failed": [], "not_found": []}
+
+
+@pytest.mark.django_db
+def test_bulk_send_continues_after_failure(api_client, member, other_member):
+    bad = make_mail(member)
+    good = make_mail(other_member)
+    real_send = EMail.send
+
+    def send(self):
+        if self.pk == bad.pk:
+            raise SendMailException("boom")
+        return real_send(self)
+
+    with mock.patch.object(EMail, "send", send):
+        response = api_client.post(outbox_url("send"), {}, format="json")
+
+    assert response.json() == {
+        "sent": [good.pk],
+        "failed": [{"id": bad.pk, "error": "boom"}],
+        "not_found": [],
+    }
+
+
+@pytest.mark.django_db
+def test_bulk_delete_needs_ids_and_spares_sent_mails(api_client, member):
+    pending = make_mail(member)
+    sent = make_mail(member)
+    sent.send()
+
+    assert api_client.post(outbox_url("delete"), {}, format="json").status_code == 400
+    assert api_client.post(outbox_url("delete"), {"ids": []}, format="json").status_code == 400
+    assert EMail.objects.count() == 2
+
+    response = api_client.post(
+        outbox_url("delete"), {"ids": [pending.pk, sent.pk]}, format="json"
+    )
+    assert response.json() == {"deleted": [pending.pk], "not_found": [sent.pk]}
+    assert list(EMail.objects.all()) == [sent]
+
+
+@pytest.mark.django_db
+def test_outbox_requires_authentication(api_client):
+    api_client.credentials()
+    assert api_client.get(outbox_url()).status_code == 401
+    assert api_client.post(outbox_url("send")).status_code == 401
+    assert api_client.post(outbox_url("delete"), {"ids": [1]}, format="json").status_code == 401

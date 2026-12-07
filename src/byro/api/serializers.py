@@ -255,3 +255,30 @@ class MemberMailCreateSerializer(serializers.ModelSerializer):
         if not (member.email or "").strip():
             raise serializers.ValidationError("The member has no email address.")
         return attrs
+
+
+class OutboxMailSerializer(MemberMailSerializer):
+    """A mail of the outbox, which can be addressed to any recipient."""
+
+    recipient = serializers.CharField(source="recipient_display", read_only=True)
+
+    class Meta(MemberMailSerializer.Meta):
+        fields = [*MemberMailSerializer.Meta.fields, "to_type", "recipient"]
+        read_only_fields = [*MemberMailSerializer.Meta.read_only_fields, "to_type"]
+
+
+class OutboxIdsSerializer(serializers.Serializer):
+    ids = serializers.ListField(
+        child=serializers.IntegerField(),
+        required=False,
+        allow_empty=False,
+        help_text="Ids of mails in the outbox. Without ids, the whole outbox.",
+    )
+
+
+class OutboxDeleteSerializer(serializers.Serializer):
+    ids = serializers.ListField(
+        child=serializers.IntegerField(),
+        allow_empty=False,
+        help_text="Ids of mails in the outbox. They are deleted for good.",
+    )

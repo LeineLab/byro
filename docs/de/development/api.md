@@ -50,7 +50,10 @@ bietet die API derzeit keine Endpunkte.
 | `/api/v1/members/<id>/documents/` | GET, POST | Dokumente eines Mitglieds auflisten, ein neues hochladen (siehe unten) |
 | `/api/v1/members/<id>/documents/<id>/` | GET | die Metadaten eines Dokuments lesen |
 | `/api/v1/members/<id>/mails/` | GET, POST | Mails an ein Mitglied auflisten, eine neue anlegen (Postausgang oder sofort senden, siehe unten) |
-| `/api/v1/members/<id>/mails/<id>/` | GET | eine Mail lesen |
+| `/api/v1/members/<id>/mails/<id>/` | GET, DELETE | eine Mail lesen, eine ungesendete löschen |
+| `/api/v1/mails/outbox/` | GET | alle Mails im Postausgang auflisten |
+| `/api/v1/mails/outbox/send/` | POST | den Postausgang oder ausgewählte Mails senden (siehe unten) |
+| `/api/v1/mails/outbox/delete/` | POST | ausgewählte Mails aus dem Postausgang löschen (siehe unten) |
 | `/api/v1/members/<id>/mails/<id>/send/` | POST | eine Mail aus dem Postausgang senden |
 
 **Es gibt keine Lösch-Methode für Mitglieder selbst** (`DELETE
@@ -190,9 +193,28 @@ ohne E-Mail-Adresse wird mit `400` abgelehnt. Die Antwort enthält `id`,
 Scheitert der Versand, lautet die Antwort `502` mit `error` und der `mail`.
 Die Mail bleibt im Postausgang, `.../send/` versucht es erneut. Eine Mail, die
 schon gesendet wurde, wird mit `409` beantwortet. Gesendete Mails lassen sich
-nicht ändern, und es gibt keine Methode zum Ändern oder Löschen: Das geht im
+nicht ändern, und es gibt keine Methode zum Ändern: Das geht im
 Office. Ein unbekanntes Mitglied und die Mail eines anderen Mitglieds
 ergeben `404`.
+
+### Postausgang
+
+`/api/v1/mails/outbox/` listet die ungesendeten Mails aller Empfänger auf,
+mit `to_type` und `recipient` zusätzlich zu den Mailfeldern.
+
+`POST /api/v1/mails/outbox/send/` sendet die Mails des Postausgangs. Eine
+optionale Liste `ids` beschränkt es auf diese Mails. Jede Mail wird einzeln
+gesendet, eine fehlgeschlagene stoppt die anderen nicht. Die Antwort ist `200`
+mit `sent` (IDs), `failed` (`id` und `error`) und `not_found` (IDs, die nicht
+im Postausgang sind, etwa weil sie schon gesendet wurden). Fehlgeschlagene
+Mails bleiben im Postausgang.
+
+`POST /api/v1/mails/outbox/delete/` löscht die Mails mit den angegebenen
+`ids` endgültig; die Liste ist Pflicht, es gibt kein „alles löschen“. Die
+Antwort enthält `deleted` und `not_found`. `DELETE
+/api/v1/members/<id>/mails/<id>/` löscht eine einzelne Mail. Gesendete Mails
+werden nie gelöscht: Der Sammelaufruf nennt sie unter `not_found`, der
+einzelne antwortet mit `409`.
 
 ## Architektur
 

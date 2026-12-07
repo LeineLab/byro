@@ -23,6 +23,9 @@ from .serializers import (
     MemberMailSerializer,
     MemberSerializer,
     MembershipSerializer,
+    OutboxDeleteSerializer,
+    OutboxIdsSerializer,
+    OutboxMailSerializer,
 )
 
 
@@ -228,7 +231,10 @@ class MemberDocumentViewSet(
 
 
 class MemberMailViewSet(
-    mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericViewSet
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.DestroyModelMixin,
+    GenericViewSet,
 ):
     """The mails to one member: stored in the outbox or sent."""
 
@@ -281,6 +287,17 @@ class MemberMailViewSet(
             mail.refresh_from_db()
         return Response(self.get_serializer(mail).data, status=status.HTTP_201_CREATED)
 
+    @extend_schema(responses={204: None, 409: None})
+    def destroy(self, request, *args, **kwargs):
+        mail = self.get_object()
+        if mail.sent:
+            return Response(
+                {"error": "A sent mail cannot be deleted."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        mail.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
     @extend_schema(request=None, responses={200: MemberMailSerializer, 502: None})
     @action(detail=True, methods=["post"])
     def send(self, request, *args, **kwargs):
@@ -303,3 +320,59 @@ class MemberMailViewSet(
             )
         mail.refresh_from_db()
         return Response(self.get_serializer(mail).data)
+
+
+class OutboxViewSet(mixins.ListModelMixin, GenericViewSet):
+    """The mails that wait to be sent, whoever they are addressed to."""
+
+    serializer_class = OutboxMailSerializer
+
+    def get_queryset(self):
+        return (
+            EMail.objects.filter(sent__isnull=True)
+            .order_by("pk")
+            .with_member_recipients()
+        )
+
+    def _selected(self, ids):
+        mails = {m.pk: m for m in self.get_queryset().filter(pk__in=ids)}
+        return mails, [pk for pk in ids if pk not in mails]
+
+    @extend_schema(request=OutboxIdsSerializer, responses={200: dict})
+    @action(detail=False, methods=["post"])
+    def send(self, request):
+        """Send the mails of the outbox, or the ones with the given ids. Every
+        mail is sent on its own: one that fails does not stop the others."""
+        serializer = OutboxIdsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        ids = serializer.validated_data.get("ids")
+        if ids is None:
+            mails, not_found = list(self.get_queryset()), []
+        else:
+            by_id, not_found = self._selected(ids)
+            mails = [by_id[pk] for pk in dict.fromkeys(ids) if pk in by_id]
+        sent, failed = [], []
+        for mail in mails:
+            try:
+                mail.send()
+            except SendMailException as e:
+                failed.append({"id": mail.pk, "error": str(e)})
+            except TypeError:
+                # sent by somebody else after it was loaded
+                not_found.append(mail.pk)
+            else:
+                sent.append(mail.pk)
+        return Response({"sent": sent, "failed": failed, "not_found": not_found})
+
+    @extend_schema(request=OutboxDeleteSerializer, responses={200: dict})
+    @action(detail=False, methods=["post"])
+    def delete(self, request):
+        """Delete the mails with the given ids from the outbox. Sent mails are
+        never deleted. The ids are required, there is no "delete everything"."""
+        serializer = OutboxDeleteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        mails, not_found = self._selected(serializer.validated_data["ids"])
+        with transaction.atomic():
+            for mail in mails.values():
+                mail.delete()
+        return Response({"deleted": list(mails), "not_found": not_found})
