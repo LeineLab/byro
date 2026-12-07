@@ -47,6 +47,7 @@ endpoints for the superuser-only functions (settings, user management, log).
 | `/api/v1/members/<id>/memberships/<id>/` | GET, PUT, PATCH, DELETE | read, change, delete one membership |
 | `/api/v1/members/<id>/documents/` | GET, POST | list a member's documents, upload a new one (see below) |
 | `/api/v1/members/<id>/documents/<id>/` | GET | read the metadata of one document |
+| `/api/v1/members/<id>/documents/<id>/download/` | GET | download the file of one document |
 | `/api/v1/members/<id>/mails/` | GET, POST | list the mails to a member, create one (outbox or send at once, see below) |
 | `/api/v1/members/<id>/mails/<id>/` | GET, DELETE | read one mail, delete an unsent one |
 | `/api/v1/mails/outbox/` | GET | list all mails that wait in the outbox |
@@ -139,13 +140,22 @@ created together or not at all. As with an upload in the Office, a file
 without a document can remain in the storage when creating the document fails
 after the file was written.
 
+`GET /api/v1/members/<id>/documents/<id>/download/` returns the file. It is
+always sent as an attachment (`Content-Disposition: attachment`), named like a
+download in the Office (see [Downloading](../usage/documents.md#downloading)).
+`Content-Type` is `application/pdf` or the image type for PDF files and images
+in PNG, JPEG, GIF or WebP format, detected from the content, and
+`application/octet-stream` for everything else. Any `Accept` header is
+accepted. The response has no JSON body, so check the status first: `404`
+for an unknown member, a document of another member, or a file that is
+missing in the storage. Compare the bytes with the `content_hash` from the
+metadata if you need to verify them.
+
 What the API does not do:
 
 * **No duplicate detection.** Uploading the same file twice creates two
   documents, as in the Office. An import that may run more than once can
   compare the `content_hash` values of the list first.
-* **No download.** The file content can only be fetched in the Office (see
-  [Downloading](../usage/documents.md#downloading)).
 * **No changing or deleting.** `PUT`, `PATCH` and `DELETE` answer `405`.
 
 An unknown member answers `404`, and so does a document that belongs to

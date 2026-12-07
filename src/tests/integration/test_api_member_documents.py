@@ -856,3 +856,80 @@ def test_schema_describes_list_and_detail(schema):
     assert set(parameters) == {"member_pk", "id"}
     assert all(p["in"] == "path" for p in parameters.values())
     assert all(p["schema"]["type"] == "integer" for p in parameters.values())
+
+
+def download_url(member_pk, pk):
+    return reverse(
+        "api:member-documents-download", kwargs={"member_pk": member_pk, "pk": pk}
+    )
+
+
+@pytest.mark.django_db
+def test_download_returns_the_file_as_attachment(
+    api_client, member, create_document
+):
+    document = create_document(member, title="Letter")
+
+    response = api_client.get(download_url(member.pk, document.pk))
+
+    assert response.status_code == 200
+    assert b"".join(response.streaming_content) == b"existing"
+    assert response["Content-Type"] == "application/octet-stream"
+    disposition = response["Content-Disposition"]
+    assert disposition.startswith("attachment;")
+    assert document.download_filename in disposition
+
+
+@pytest.mark.django_db
+def test_download_detects_pdf_by_content_but_still_attaches(
+    api_client, member, payload
+):
+    response = api_client.post(
+        list_url(member.pk),
+        payload(document=SimpleUploadedFile("scan.bin", b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")),
+        format="multipart",
+    )
+    pk = response.json()["id"]
+
+    response = api_client.get(download_url(member.pk, pk))
+
+    assert response["Content-Type"] == "application/pdf"
+    assert response["Content-Disposition"].startswith("attachment;")
+
+
+@pytest.mark.django_db
+def test_download_ignores_accept_header(api_client, member, create_document):
+    document = create_document(member)
+
+    response = api_client.get(
+        download_url(member.pk, document.pk), HTTP_ACCEPT="application/pdf"
+    )
+
+    assert response.status_code == 200
+
+
+@pytest.mark.django_db
+def test_download_of_other_members_document_is_404(
+    api_client, member, other_member, create_document
+):
+    document = create_document(other_member)
+
+    assert api_client.get(download_url(member.pk, document.pk)).status_code == 404
+    assert api_client.get(download_url(member.pk + 999, document.pk)).status_code == 404
+    assert api_client.get(download_url(other_member.pk, document.pk)).status_code == 200
+
+
+@pytest.mark.django_db
+def test_download_of_missing_file_is_404(api_client, member, create_document):
+    document = create_document(member)
+    os.remove(document.document.path)
+
+    assert api_client.get(download_url(member.pk, document.pk)).status_code == 404
+
+
+@pytest.mark.django_db
+def test_download_requires_a_token(api_client, member, create_document):
+    document = create_document(member)
+    api_client.credentials()
+
+    assert api_client.get(download_url(member.pk, document.pk)).status_code == 401

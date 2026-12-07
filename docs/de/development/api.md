@@ -49,6 +49,7 @@ bietet die API derzeit keine Endpunkte.
 | `/api/v1/members/<id>/memberships/<id>/` | GET, PUT, PATCH, DELETE | eine Mitgliedschaft lesen, ändern, löschen |
 | `/api/v1/members/<id>/documents/` | GET, POST | Dokumente eines Mitglieds auflisten, ein neues hochladen (siehe unten) |
 | `/api/v1/members/<id>/documents/<id>/` | GET | die Metadaten eines Dokuments lesen |
+| `/api/v1/members/<id>/documents/<id>/download/` | GET | die Datei eines Dokuments herunterladen |
 | `/api/v1/members/<id>/mails/` | GET, POST | Mails an ein Mitglied auflisten, eine neue anlegen (Postausgang oder sofort senden, siehe unten) |
 | `/api/v1/members/<id>/mails/<id>/` | GET, DELETE | eine Mail lesen, eine ungesendete löschen |
 | `/api/v1/mails/outbox/` | GET | alle Mails im Postausgang auflisten |
@@ -143,13 +144,22 @@ gemeinsam oder gar nicht. Wie bei einem Upload im Office kann eine Datei ohne
 Dokument im Storage zurückbleiben, wenn das Anlegen scheitert, nachdem die
 Datei geschrieben wurde.
 
+`GET /api/v1/members/<id>/documents/<id>/download/` liefert die Datei. Sie
+wird immer als Anhang gesendet (`Content-Disposition: attachment`) und heißt
+wie ein Download im Office (siehe
+[Herunterladen](../usage/documents.md#herunterladen)). `Content-Type` ist bei
+PDF-Dateien und Bildern in PNG, JPEG, GIF oder WebP `application/pdf` bzw. der
+Bildtyp, erkannt am Inhalt, sonst `application/octet-stream`. Jeder
+`Accept`-Header wird akzeptiert. Die Antwort hat keinen JSON-Body, prüfen Sie
+also zuerst den Status: `404` bei unbekanntem Mitglied, dem Dokument eines
+anderen Mitglieds oder einer Datei, die im Speicher fehlt. Wer die Bytes
+prüfen will, vergleicht sie mit dem `content_hash` aus den Metadaten.
+
 Was die API nicht tut:
 
 * **Keine Duplikaterkennung.** Dieselbe Datei zweimal hochzuladen ergibt zwei
   Dokumente, wie im Office. Ein Import, der mehrfach laufen kann, vergleicht
   vorher die `content_hash`-Werte der Liste.
-* **Kein Download.** Den Dateiinhalt gibt es nur im Office (siehe
-  [Herunterladen](../usage/documents.md#herunterladen)).
 * **Kein Ändern oder Löschen.** `PUT`, `PATCH` und `DELETE` werden mit `405`
   beantwortet.
 

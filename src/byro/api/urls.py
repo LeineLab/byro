@@ -3,6 +3,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from rest_framework.routers import DefaultRouter
 
 from .views import (
+    FileRenderer,
     MemberDocumentViewSet,
     MemberMailViewSet,
     MembershipViewSet,
@@ -21,6 +22,9 @@ membership_detail = MembershipViewSet.as_view(
 )
 document_list = MemberDocumentViewSet.as_view({"get": "list", "post": "create"})
 document_detail = MemberDocumentViewSet.as_view({"get": "retrieve"})
+document_download = MemberDocumentViewSet.as_view(
+    {"get": "download"}, renderer_classes=[FileRenderer]
+)
 mail_list = MemberMailViewSet.as_view({"get": "list", "post": "create"})
 mail_detail = MemberMailViewSet.as_view({"get": "retrieve", "delete": "destroy"})
 outbox_list = OutboxViewSet.as_view({"get": "list"})
@@ -48,6 +52,11 @@ urlpatterns = router.urls + [
         "members/<int:member_pk>/documents/<int:pk>/",
         document_detail,
         name="member-documents-detail",
+    ),
+    path(
+        "members/<int:member_pk>/documents/<int:pk>/download/",
+        document_download,
+        name="member-documents-download",
     ),
     path("members/<int:member_pk>/mails/", mail_list, name="member-mails-list"),
     path(

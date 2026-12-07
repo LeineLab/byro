@@ -2,16 +2,19 @@ from decimal import Decimal
 
 import django_filters
 from django.db import transaction
+from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, status
 from rest_framework.decorators import action
 from rest_framework.parsers import MultiPartParser
+from rest_framework.renderers import BaseRenderer
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet, ModelViewSet
 
 from byro.bookkeeping.special_accounts import SpecialAccounts
-from byro.documents.models import Document
+from byro.documents.models import Document, guess_mime_type
 from byro.mails.models import EMail, RecipientType
 from byro.mails.send import SendMailException
 from byro.members.models import Member, Membership
@@ -189,6 +192,18 @@ class MembershipViewSet(ModelViewSet):
         member.update_liabilites()
 
 
+class FileRenderer(BaseRenderer):
+    """Lets a client ask for any media type: the file is sent as it is."""
+
+    media_type = "*/*"
+    format = "file"
+    charset = None
+    render_style = "binary"
+
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        return data
+
+
 class MemberDocumentViewSet(
     mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericViewSet
 ):
@@ -205,6 +220,26 @@ class MemberDocumentViewSet(
         if getattr(self, "swagger_fake_view", False):
             return Document.objects.none()
         return Document.objects.filter(member=self.member)
+
+    @extend_schema(responses={(200, "*/*"): OpenApiTypes.BINARY})
+    @action(detail=True, methods=["get"], renderer_classes=[FileRenderer])  # urls.py repeats it
+    def download(self, request, *args, **kwargs):
+        """The file of the document. It is always sent as an attachment, with
+        the type detected from its content for PDF files and images."""
+        document = self.get_object()
+        try:
+            # FileResponse closes the handle when it is done
+            handle = document.open_file()
+        except FileNotFoundError:
+            raise Http404
+        document.mime_type_guessed = guess_mime_type(next(handle.chunks(), b""))
+        handle.seek(0)
+        return FileResponse(
+            handle,
+            content_type=document.inline_mime_type or "application/octet-stream",
+            as_attachment=True,
+            filename=document.download_filename,
+        )
 
     @extend_schema(
         request=DocumentUploadSerializer, responses={201: DocumentSerializer}
