@@ -3,6 +3,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from byro.documents.models import Document, get_document_category_names
+from byro.mails.models import EMail
 from byro.members.models import Member, Membership
 
 AUDIT_FIELDS = {"id", "member", "created", "modified", "created_by", "modified_by"}
@@ -182,4 +183,75 @@ class DocumentUploadSerializer(serializers.ModelSerializer):
         }
         if errors:
             raise serializers.ValidationError(errors)
+        return attrs
+
+
+class MemberMailSerializer(serializers.ModelSerializer):
+    """A mail to one member. The recipient comes from the URL and the address
+    from the member, as in the Office; both are never part of the request."""
+
+    attachments = serializers.SerializerMethodField()
+    status = serializers.SerializerMethodField()
+
+    class Meta:
+        model = EMail
+        fields = [
+            "id",
+            "subject",
+            "text",
+            "reply_to",
+            "cc",
+            "bcc",
+            "attachments",
+            "status",
+            "sent",
+        ]
+        read_only_fields = ["id", "attachments", "status", "sent"]
+
+    @extend_schema_field({"type": "array", "items": {"type": "integer"}})
+    def get_attachments(self, obj):
+        return sorted(obj.attachment_ids)
+
+    @extend_schema_field({"type": "string", "enum": ["outbox", "sent"]})
+    def get_status(self, obj):
+        return "sent" if obj.sent else "outbox"
+
+
+class MemberMailCreateSerializer(serializers.ModelSerializer):
+    attachments = serializers.PrimaryKeyRelatedField(
+        many=True,
+        required=False,
+        queryset=Document.objects.all(),
+        help_text="Ids of documents of this member.",
+    )
+    send = serializers.BooleanField(
+        default=False,
+        help_text="Send the mail now. Otherwise it is stored in the outbox.",
+    )
+
+    class Meta:
+        model = EMail
+        fields = [
+            "subject",
+            "text",
+            "reply_to",
+            "cc",
+            "bcc",
+            "attachments",
+            "send",
+        ]
+
+    def validate_attachments(self, documents):
+        member = self.context["member"]
+        foreign = [d.pk for d in documents if d.member_id != member.pk]
+        if foreign:
+            raise serializers.ValidationError(
+                f"Documents {foreign} do not belong to this member."
+            )
+        return documents
+
+    def validate(self, attrs):
+        member = self.context["member"]
+        if not (member.email or "").strip():
+            raise serializers.ValidationError("The member has no email address.")
         return attrs

@@ -12,11 +12,15 @@ from rest_framework.viewsets import GenericViewSet, ModelViewSet
 
 from byro.bookkeeping.special_accounts import SpecialAccounts
 from byro.documents.models import Document
+from byro.mails.models import EMail, RecipientType
+from byro.mails.send import SendMailException
 from byro.members.models import Member, Membership
 
 from .serializers import (
     DocumentSerializer,
     DocumentUploadSerializer,
+    MemberMailCreateSerializer,
+    MemberMailSerializer,
     MemberSerializer,
     MembershipSerializer,
 )
@@ -221,3 +225,81 @@ class MemberDocumentViewSet(
         return Response(
             self.get_serializer(document).data, status=status.HTTP_201_CREATED
         )
+
+
+class MemberMailViewSet(
+    mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericViewSet
+):
+    """The mails to one member: stored in the outbox or sent."""
+
+    serializer_class = MemberMailSerializer
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        # The member comes from the URL only, and is looked up after the
+        # authentication and permission checks
+        self.member = get_object_or_404(Member.all_objects, pk=self.kwargs["member_pk"])
+
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):
+            return EMail.objects.none()
+        return EMail.objects.filter(
+            to_type=RecipientType.MEMBER, members=self.member
+        ).order_by("-pk")
+
+    def _error_response(self, mail, error):
+        return Response(
+            {
+                "error": str(error),
+                "mail": self.get_serializer(mail).data,
+            },
+            status=status.HTTP_502_BAD_GATEWAY,
+        )
+
+    @extend_schema(
+        request=MemberMailCreateSerializer,
+        responses={201: MemberMailSerializer, 502: None},
+    )
+    def create(self, request, *args, **kwargs):
+        context = {**self.get_serializer_context(), "member": self.member}
+        serializer = MemberMailCreateSerializer(data=request.data, context=context)
+        serializer.is_valid(raise_exception=True)
+        data = dict(serializer.validated_data)
+        attachments = data.pop("attachments", [])
+        send = data.pop("send")
+        with transaction.atomic():
+            mail = EMail.for_member(self.member, **data)
+            mail.save()
+            mail.attachments.set(attachments)
+        if send:
+            try:
+                mail.send()
+            except SendMailException as e:
+                # The mail stays in the outbox, and a delivery that did
+                # take place is recorded; sending again reaches the rest.
+                return self._error_response(mail, e)
+            mail.refresh_from_db()
+        return Response(self.get_serializer(mail).data, status=status.HTTP_201_CREATED)
+
+    @extend_schema(request=None, responses={200: MemberMailSerializer, 502: None})
+    @action(detail=True, methods=["post"])
+    def send(self, request, *args, **kwargs):
+        mail = self.get_object()
+        if mail.sent:
+            return Response(
+                {"error": "This mail has been sent already."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        try:
+            mail.send()
+        except SendMailException as e:
+            mail.refresh_from_db()
+            return self._error_response(mail, e)
+        except TypeError:
+            # sent by somebody else after it was loaded
+            return Response(
+                {"error": "This mail has been sent already."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        mail.refresh_from_db()
+        return Response(self.get_serializer(mail).data)

@@ -2,7 +2,12 @@ from django.urls import path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from rest_framework.routers import DefaultRouter
 
-from .views import MemberDocumentViewSet, MembershipViewSet, MemberViewSet
+from .views import (
+    MemberDocumentViewSet,
+    MemberMailViewSet,
+    MembershipViewSet,
+    MemberViewSet,
+)
 
 app_name = "api"
 
@@ -15,6 +20,9 @@ membership_detail = MembershipViewSet.as_view(
 )
 document_list = MemberDocumentViewSet.as_view({"get": "list", "post": "create"})
 document_detail = MemberDocumentViewSet.as_view({"get": "retrieve"})
+mail_list = MemberMailViewSet.as_view({"get": "list", "post": "create"})
+mail_detail = MemberMailViewSet.as_view({"get": "retrieve"})
+mail_send = MemberMailViewSet.as_view({"post": "send"})
 
 urlpatterns = router.urls + [
     path(
@@ -36,6 +44,17 @@ urlpatterns = router.urls + [
         "members/<int:member_pk>/documents/<int:pk>/",
         document_detail,
         name="member-documents-detail",
+    ),
+    path("members/<int:member_pk>/mails/", mail_list, name="member-mails-list"),
+    path(
+        "members/<int:member_pk>/mails/<int:pk>/",
+        mail_detail,
+        name="member-mails-detail",
+    ),
+    path(
+        "members/<int:member_pk>/mails/<int:pk>/send/",
+        mail_send,
+        name="member-mails-send",
     ),
     path(
         "schema/",

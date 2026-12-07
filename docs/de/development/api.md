@@ -1,6 +1,6 @@
 # REST-API
 
-byro hat eine REST-API für Mitglieder, Mitgliedschaften und Dokumente von
+byro hat eine REST-API für Mitglieder, Mitgliedschaften, Dokumente und Mails an
 Mitgliedern, gebaut mit
 [Django REST Framework](https://www.django-rest-framework.org/) und
 [drf-spectacular](https://drf-spectacular.readthedocs.io/).
@@ -49,6 +49,9 @@ bietet die API derzeit keine Endpunkte.
 | `/api/v1/members/<id>/memberships/<id>/` | GET, PUT, PATCH, DELETE | eine Mitgliedschaft lesen, ändern, löschen |
 | `/api/v1/members/<id>/documents/` | GET, POST | Dokumente eines Mitglieds auflisten, ein neues hochladen (siehe unten) |
 | `/api/v1/members/<id>/documents/<id>/` | GET | die Metadaten eines Dokuments lesen |
+| `/api/v1/members/<id>/mails/` | GET, POST | Mails an ein Mitglied auflisten, eine neue anlegen (Postausgang oder sofort senden, siehe unten) |
+| `/api/v1/members/<id>/mails/<id>/` | GET | eine Mail lesen |
+| `/api/v1/members/<id>/mails/<id>/send/` | POST | eine Mail aus dem Postausgang senden |
 
 **Es gibt keine Lösch-Methode für Mitglieder selbst** (`DELETE
 /api/v1/members/<id>/` ist nicht erlaubt) – das deckt sich mit dem Office, wo
@@ -152,6 +155,44 @@ zu einem anderen Mitglied gehört. byro selbst begrenzt die Größe eines
 Uploads nicht. Ein vorgeschalteter Reverse Proxy kann das tun: nginx weist
 Request-Bodys über 1 MB ab, solange `client_max_body_size` nichts anderes
 festlegt.
+
+## Mails an Mitglieder
+
+`/api/v1/members/<id>/mails/` listet die Mails an ein Mitglied auf und legt
+neue an, `/api/v1/members/<id>/mails/<id>/send/` sendet eine Mail, die im
+Postausgang wartet. Es sind dieselben Mails wie im Office (siehe
+[Mails](../usage/mails.md)), einschließlich der Fußzeile von Mails an
+Mitglieder.
+
+Eine Mail entsteht per `POST` (JSON oder Formulardaten):
+
+| Feld | Pflicht | Wert |
+|---|---|---|
+| `subject` | ja | bis zu 200 Zeichen |
+| `text` | ja | der Mailtext |
+| `reply_to`, `cc`, `bcc` | nein | eine oder mehrere Adressen, durch Komma getrennt |
+| `attachments` | nein | Liste von IDs von Dokumenten **dieses Mitglieds** |
+| `send` | nein | `true` sendet sofort, `false` (Standard) legt die Mail im Postausgang ab |
+
+```console
+$ curl -H "Authorization: Token <your-token>" \
+    -H "Content-Type: application/json" \
+    -d '{"subject": "Ihre Quittung", "text": "Liebes Mitglied, ...", "send": true}' \
+    https://byro.example.org/api/v1/members/42/mails/
+```
+
+Der Empfänger kommt nur aus der URL, die Adresse aus dem Datensatz des
+Mitglieds; `to` und `to_type` in einer Anfrage werden ignoriert. Ein Mitglied
+ohne E-Mail-Adresse wird mit `400` abgelehnt. Die Antwort enthält `id`,
+`subject`, `text`, `reply_to`, `cc`, `bcc`, `attachments`, `status`
+(`outbox` oder `sent`) und `sent` (Zeitpunkt des Versands oder `null`).
+
+Scheitert der Versand, lautet die Antwort `502` mit `error` und der `mail`.
+Die Mail bleibt im Postausgang, `.../send/` versucht es erneut. Eine Mail, die
+schon gesendet wurde, wird mit `409` beantwortet. Gesendete Mails lassen sich
+nicht ändern, und es gibt keine Methode zum Ändern oder Löschen: Das geht im
+Office. Ein unbekanntes Mitglied und die Mail eines anderen Mitglieds
+ergeben `404`.
 
 ## Architektur
 

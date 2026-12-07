@@ -1,6 +1,6 @@
 # REST API
 
-byro has a REST API for members, memberships and member documents, built
+byro has a REST API for members, memberships, member documents and mails to members, built
 with
 [Django REST Framework](https://www.django-rest-framework.org/) and
 [drf-spectacular](https://drf-spectacular.readthedocs.io/).
@@ -47,6 +47,9 @@ endpoints for the superuser-only functions (settings, user management, log).
 | `/api/v1/members/<id>/memberships/<id>/` | GET, PUT, PATCH, DELETE | read, change, delete one membership |
 | `/api/v1/members/<id>/documents/` | GET, POST | list a member's documents, upload a new one (see below) |
 | `/api/v1/members/<id>/documents/<id>/` | GET | read the metadata of one document |
+| `/api/v1/members/<id>/mails/` | GET, POST | list the mails to a member, create one (outbox or send at once, see below) |
+| `/api/v1/members/<id>/mails/<id>/` | GET | read one mail |
+| `/api/v1/members/<id>/mails/<id>/send/` | POST | send a mail from the outbox |
 
 **There is no delete method for members themselves** (`DELETE
 /api/v1/members/<id>/` is not allowed) - matching the Office, where a member
@@ -146,6 +149,42 @@ An unknown member answers `404`, and so does a document that belongs to
 another member. byro itself does not limit the size of an upload. A reverse
 proxy in front of it may: nginx rejects request bodies above 1 MB unless
 `client_max_body_size` says otherwise.
+
+## Mails to members
+
+`/api/v1/members/<id>/mails/` lists the mails addressed to a member and
+creates new ones, `/api/v1/members/<id>/mails/<id>/send/` sends one that waits
+in the outbox. These are the same mails as in the Office (see
+[Mails](../usage/mails.md)), including the footer of mails to members.
+
+A mail is created with a `POST` (JSON or form data):
+
+| Field | Required | Value |
+|---|---|---|
+| `subject` | yes | up to 200 characters |
+| `text` | yes | the mail text |
+| `reply_to`, `cc`, `bcc` | no | one address or several, separated by commas |
+| `attachments` | no | list of ids of documents **of this member** |
+| `send` | no | `true` sends at once, `false` (default) stores the mail in the outbox |
+
+```console
+$ curl -H "Authorization: Token <your-token>" \
+    -H "Content-Type: application/json" \
+    -d '{"subject": "Your receipt", "text": "Dear member, ...", "send": true}' \
+    https://byro.example.org/api/v1/members/42/mails/
+```
+
+The recipient comes from the URL only and the address from the member's
+record; `to` and `to_type` in a request are ignored. A member without an
+email address is rejected with `400`. The response contains `id`, `subject`,
+`text`, `reply_to`, `cc`, `bcc`, `attachments`, `status` (`outbox` or `sent`)
+and `sent` (time of sending or `null`).
+
+If sending fails, the answer is `502` with `error` and the `mail`. The mail
+stays in the outbox, and `.../send/` can try again. Sending a mail that was
+sent already answers `409`. Sent mails cannot be changed, and there is no
+change or delete method: use the Office for that. An unknown member and a mail
+of another member answer `404`.
 
 ## Architecture
 
