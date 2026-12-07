@@ -1,30 +1,39 @@
+import logging
 import secrets
 import urllib
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
-from django.http import Http404, HttpRequest, HttpResponseRedirect
+from django.db import connection
+from django.http import Http404, HttpRequest, HttpResponseRedirect, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.cache import add_never_cache_headers
+from django.utils.decorators import method_decorator
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.timezone import now
 from django.utils.translation import gettext as _
+from django.views.decorators.cache import never_cache
 from django.views.generic import TemplateView, View
 
 from byro.common.models import LogEntry
 from byro.common.oidc import (
     OIDCError,
+    OIDCGroupError,
     build_auth_url,
     exchange_code,
+    get_configuration_error,
     get_or_create_user,
     get_verified_email,
-    is_admin,
     is_oidc_configured,
     validate_id_token,
 )
+from byro.common.permissions import has_backend_access, log_out
 from byro.members.models import Member
+from byro.mfa.services import OIDC_LOGIN_SESSION_KEY
+
+logger = logging.getLogger(__name__)
 
 
 def oidc_redirect_uri():
@@ -80,7 +89,13 @@ def password_login_disabled():
     """Whether the username/password login is turned off in favour of OIDC. Only
     takes effect while OIDC is configured, so a misconfiguration cannot lock
     everyone out."""
-    return bool(settings.OIDC_DISABLE_PASSWORD_LOGIN and is_oidc_configured())
+    return bool(
+        settings.OIDC_DISABLE_PASSWORD_LOGIN
+        and is_oidc_configured()
+        # an ambiguous configuration refuses every OIDC login, see
+        # refuse_misconfigured_oidc(): the password login must stay available
+        and not get_configuration_error()
+    )
 
 
 def sso_error_redirect():
@@ -88,6 +103,25 @@ def sso_error_redirect():
     page is shown (with the error) instead of immediately bouncing to the IdP
     again when password login is disabled."""
     return redirect(f"{reverse('common:login')}?sso_error=1")
+
+
+@method_decorator(never_cache, name="dispatch")
+class HealthView(View):
+    """Unauthenticated health probe for container orchestration and monitoring.
+
+    Answers ``200 {"status": "ok"}`` when the database connection works and
+    ``503`` otherwise. Deliberately exposes nothing else (no version, no
+    configuration). Listed in ``PermissionMiddleware.UNAUTHENTICATED_URLS``;
+    the host header check (``ALLOWED_HOSTS``) still applies, so callers must
+    send the configured site host.
+    """
+
+    def get(self, request: HttpRequest, *args, **kwargs) -> JsonResponse:
+        try:
+            connection.ensure_connection()
+        except Exception:
+            return JsonResponse({"status": "error"}, status=503)
+        return JsonResponse({"status": "ok"})
 
 
 class LoginView(TemplateView):
@@ -110,7 +144,7 @@ class LoginView(TemplateView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        ctx["oidc_enabled"] = is_oidc_configured()
+        ctx["oidc_enabled"] = is_oidc_configured() and not get_configuration_error()
         ctx["password_login_enabled"] = not password_login_disabled()
         return ctx
 
@@ -136,10 +170,16 @@ class LoginView(TemplateView):
             )
             return redirect("common:login")
 
+        if not has_backend_access(user):
+            return reject_login_without_backend_access(request, user)
+
         # Start a fresh session so a re-login invalidates all previous session
         # values (e.g. a member marker from an earlier OIDC login).
         request.session.flush()
         login(request, user)
+        # A password login must never retain the provenance of an earlier OIDC
+        # login in the same browser session.
+        request.session[OIDC_LOGIN_SESSION_KEY] = False
         LogEntry.objects.create(
             content_object=user, user=user, action_type="byro.common.login.success"
         )
@@ -150,16 +190,23 @@ class LoginView(TemplateView):
         return redirect("/")
 
 
+def reject_login_without_backend_access(request, user, sso=False):
+    """The credentials were valid, but the account is neither staff nor
+    superuser and therefore must not get a backend session. ``sso`` marks a
+    failed SSO login, see ``sso_error_redirect()``."""
+    messages.error(request, _("This account does not have access to the backend."))
+    LogEntry.objects.create(
+        content_object=user,
+        user=user,
+        action_type="byro.common.login.no_access",
+    )
+    if sso and password_login_disabled():
+        return sso_error_redirect()
+    return redirect("common:login")
+
+
 def logout_view(request: HttpRequest) -> HttpResponseRedirect:
-    if request.user.is_authenticated:
-        LogEntry.objects.create(
-            content_object=request.user,
-            user=request.user,
-            action_type="byro.common.logout",
-        )
-    # Flushes the session, which also clears a member's OIDC session marker
-    # (oidc_member_email).
-    logout(request)
+    log_out(request)
     messages.info(request, _("You have been logged out."))
     # The loggedout marker stops the login page from immediately bouncing back to
     # the identity provider when password login is disabled, so the user is not
@@ -177,10 +224,31 @@ class LogInfoView(TemplateView):
         return context
 
 
+def refuse_misconfigured_oidc(request):
+    """OIDC logins are refused as long as the configuration is ambiguous.
+    Returns the response to send, or None if OIDC may be used. The visitor
+    only learns that SSO is unavailable; details go to the server log."""
+    error = get_configuration_error()
+    if not error:
+        return None
+    logger.error("OIDC login refused, the configuration is ambiguous: %s", error)
+    messages.error(
+        request,
+        _(
+            "SSO login is disabled because of a configuration error. "
+            "Please contact your administrator."
+        ),
+    )
+    return redirect("common:login")
+
+
 class OIDCLoginView(View):
     def get(self, request):
         if not is_oidc_configured():
             raise Http404
+        refusal = refuse_misconfigured_oidc(request)
+        if refusal:
+            return refusal
         state = secrets.token_urlsafe(32)
         nonce = secrets.token_urlsafe(32)
         request.session["oidc_state"] = state
@@ -198,6 +266,9 @@ class OIDCCallbackView(View):
     def get(self, request):
         if not is_oidc_configured():
             raise Http404
+        refusal = refuse_misconfigured_oidc(request)
+        if refusal:
+            return refusal
 
         error = request.GET.get("error")
         if error:
@@ -236,14 +307,22 @@ class OIDCCallbackView(View):
             claims = validate_id_token(id_token, nonce)
             access_token = token_response.get("access_token", "")
 
-            if not is_admin(claims, access_token):
+            try:
+                user = get_or_create_user(claims, access_token)
+            except OIDCGroupError:
+                # Not in a group that may sign in to the office: no account is
+                # created and no office session is started. Members get their
+                # own member page instead.
                 return self.redirect_to_memberpage(request, claims, access_token)
-
-            user = get_or_create_user(claims, access_token)
 
             if not user.is_active:
                 messages.error(request, _("User account is deactivated."))
                 return sso_error_redirect()
+
+            if not has_backend_access(user):
+                # With password login disabled, the login page would otherwise
+                # send the user straight back to the identity provider.
+                return reject_login_without_backend_access(request, user, sso=True)
 
             # Start a fresh session so a re-login invalidates all previous
             # session values (e.g. a member marker left over after ending an
@@ -251,6 +330,9 @@ class OIDCCallbackView(View):
             request.session.flush()
             user.backend = "django.contrib.auth.backends.ModelBackend"
             login(request, user)
+            # This marker is server-side session state, set only after the
+            # complete OIDC callback has validated the token.
+            request.session[OIDC_LOGIN_SESSION_KEY] = True
             LogEntry.objects.create(
                 content_object=user,
                 user=user,

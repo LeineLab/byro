@@ -19,6 +19,7 @@ CONFIG = {
         "debug": {"default": "runserver" in sys.argv, "env": os.getenv("BYRO_DEBUG")},
         "url": {"default": "http://localhost", "env": os.getenv("BYRO_SITE_URL")},
         "https": {"env": os.getenv("BYRO_HTTPS")},
+        "trust_proxy": {"default": "False", "env": os.getenv("BYRO_TRUST_PROXY")},
     },
     "database": {
         "name": {"env": os.getenv("BYRO_DB_NAME")},
@@ -37,6 +38,13 @@ CONFIG = {
         "tls": {"default": "False", "env": os.getenv("BYRO_MAIL_TLS")},
         "ssl": {"default": "False", "env": os.getenv("BYRO_MAIL_SSL")},
     },
+    "pgp": {
+        "backend": {
+            "default": "byro.mails.gnupg_backend.GnuPGBackend",
+            "env": os.getenv("BYRO_PGP_BACKEND"),
+        },
+        "home": {"default": "", "env": os.getenv("BYRO_PGP_HOME")},
+    },
     "logging": {
         "email": {"default": "", "env": os.getenv("BYRO_LOGGING_EMAIL")},
         "email_level": {"default": "", "env": os.getenv("BYRO_LOGGING_EMAIL_LEVEL")},
@@ -49,6 +57,16 @@ CONFIG = {
         "issuer_url": {"default": "", "env": os.getenv("BYRO_OIDC_ISSUER_URL")},
         "client_id": {"default": "", "env": os.getenv("BYRO_OIDC_CLIENT_ID")},
         "client_secret": {"default": "", "env": os.getenv("BYRO_OIDC_CLIENT_SECRET")},
+        "staff_group": {"default": "", "env": os.getenv("BYRO_OIDC_STAFF_GROUP")},
+        "superuser_group": {
+            "default": "",
+            "env": os.getenv("BYRO_OIDC_SUPERUSER_GROUP"),
+        },
+        "sync_groups": {
+            "default": "false",
+            "env": os.getenv("BYRO_OIDC_SYNC_GROUPS"),
+        },
+        # Deprecated alias of staff_group, see resolve_oidc_staff_group().
         "admin_group": {"default": "", "env": os.getenv("BYRO_OIDC_ADMIN_GROUP")},
         "auto_create_account": {
             "default": "false",

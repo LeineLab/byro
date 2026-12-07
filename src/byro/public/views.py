@@ -2,12 +2,14 @@ import collections.abc
 from datetime import timedelta
 
 from django.conf import settings
+from django.contrib import messages
 from django.db.models import Q
 from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.cache import add_never_cache_headers
 from django.utils.timezone import now
+from django.utils.translation import gettext as _
 from django.views.generic import DetailView, ListView
 from django.views.generic.edit import FormMixin
 
@@ -17,7 +19,7 @@ from byro.common.models.configuration import Configuration, MemberViewLevel
 from byro.common.oidc import is_oidc_configured
 from byro.members.models import Member
 from byro.office.signals import member_dashboard_tile
-from byro.public.forms import PrivacyConsentForm
+from byro.public.forms import MemberChangeProposalForm, PrivacyConsentForm
 
 
 class OIDCMemberPageMixin:
@@ -105,6 +107,8 @@ class MemberView(FormMixin, MemberBaseView):
         context["config"] = config
         context["bookings"] = self.get_bookings(obj)
         context["member_view_level"] = MemberViewLevel
+        context["proposal_form"] = MemberChangeProposalForm(member=obj)
+        context["pending_proposals"] = obj.change_proposals.all()
 
         _now = now()
         memberships = obj.memberships.order_by("-start").all()
@@ -159,6 +163,30 @@ class MemberView(FormMixin, MemberBaseView):
         return HttpResponseRedirect(self.get_success_url())
 
 
+class MemberProposeView(MemberBaseView):
+    """Handles the member's data-change proposal form. Proposals are stored for
+    later admin review and never modify member data directly."""
+
+    def post(self, request, *args, **kwargs):
+        member = self.get_object()
+        form = MemberChangeProposalForm(request.POST, member=member)
+        if form.is_valid():
+            form.save()
+            messages.success(
+                request,
+                _(
+                    "Thank you! Your proposed changes were submitted and will be "
+                    "reviewed by an administrator."
+                ),
+            )
+        else:
+            messages.error(request, _("Your proposed changes could not be saved."))
+        return redirect(
+            "public:memberpage:member.dashboard",
+            secret_token=self.kwargs["secret_token"],
+        )
+
+
 class MemberListView(OIDCMemberPageMixin, ListView):
     template_name = "public/members/memberlist.html"
     paginate_by = 50
@@ -169,9 +197,11 @@ class MemberListView(OIDCMemberPageMixin, ListView):
         config = Configuration.get_solo()
         context["config"] = config
         context["member_view_level"] = MemberViewLevel
-        context["member_undisclosed"] = Member.objects.exclude(
-            profile_memberpage__is_visible_to_members=True
-        ).count()
+        context["member_undisclosed"] = (
+            Member.objects.with_active_membership()
+            .exclude(profile_memberpage__is_visible_to_members=True)
+            .count()
+        )
         return context
 
     def get_queryset(self):
@@ -188,4 +218,8 @@ class MemberListView(OIDCMemberPageMixin, ListView):
         if not member.is_active:
             raise Http404("Page does not exist")
 
-        return Member.objects.filter(profile_memberpage__is_visible_to_members=True)
+        # Only list members with a current active membership; former members
+        # (membership ended) are hidden even if they once consented to sharing.
+        return Member.objects.with_active_membership().filter(
+            profile_memberpage__is_visible_to_members=True
+        )

@@ -14,14 +14,16 @@ from dateutil.relativedelta import relativedelta
 from django import forms
 from django.conf import settings
 from django.contrib import messages
+from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.dispatch import receiver
 from django.http import JsonResponse, StreamingHttpResponse
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import override
 from django.views.generic import DetailView, FormView, ListView, TemplateView, View
 from django.views.generic.list import (
     MultipleObjectMixin,
@@ -31,7 +33,12 @@ from django.views.generic.list import (
 from byro.bookkeeping.models import Booking
 from byro.bookkeeping.special_accounts import SpecialAccounts
 from byro.common.models import Configuration, LogEntry
-from byro.mails.models import EMail
+from byro.common.templatetags.format_with_currency import format_with_currency
+from byro.mails import default
+from byro.mails.forms import MemberPGPFingerprintForm, MemberPGPKeyUploadForm
+from byro.mails.models import EMail, MailTemplate, MemberPGPKey, PGPKeySource
+from byro.mails.pgp import import_member_key, normalize_fingerprint
+from byro.mails.registration import PGP_REGISTRATION_FIELD
 from byro.members.forms import CreateMemberForm
 from byro.members.models import Member, Membership
 from byro.members.signals import (
@@ -56,6 +63,7 @@ from byro.office.signals import (
     member_list_importers,
     member_view,
 )
+from byro.public.models import model_field_for
 
 from .documents import DocumentUploadForm
 
@@ -78,12 +86,15 @@ class MemberView(DetailView):
         ]
         ctx["member_views"] = responses
         ctx["member"] = self.get_member()
+        ctx["pending_change_count"] = self.get_member().change_proposals.count()
         return ctx
 
 
 class MemberListMixin:
     def get_members_queryset(self, search=None, _filter="active"):
-        qs = Member.objects.all()
+        qs = Member.objects.all().annotate(
+            pending_changes_count=Count("change_proposals")
+        )
         if search:
             qs = qs.filter(Member.get_query_for_search(search))
 
@@ -97,11 +108,29 @@ class MemberListMixin:
             pass
         elif _filter == "negbalance":
             return [m for m in qs.order_by("-id").distinct() if m.balance < 0]
+        elif _filter == "pending":
+            qs = qs.filter(change_proposals__isnull=False)
         elif _filter == "inactive":
             qs = qs.filter(inactive_q)
         else:  # Default to 'active'
             qs = qs.filter(active_q)
         return qs.order_by("-id").distinct()
+
+
+_BALANCE_REFRESH_LOCK = "byro_balance_refresh_running"
+_BALANCE_REFRESH_LOCK_TIMEOUT = 60 * 60  # 1 hour safety expiry
+
+
+def _run_balance_refresh():
+    from django.core.cache import cache
+
+    if not cache.add(_BALANCE_REFRESH_LOCK, True, _BALANCE_REFRESH_LOCK_TIMEOUT):
+        return
+    try:
+        for member in Member.objects.all():
+            member.update_liabilites()
+    finally:
+        cache.delete(_BALANCE_REFRESH_LOCK)
 
 
 class MemberListView(MemberListMixin, ListView):
@@ -115,10 +144,30 @@ class MemberListView(MemberListMixin, ListView):
         _filter = self.request.GET.get("filter", "active")
         return self.get_members_queryset(search, _filter)
 
+    def get_context_data(self, **kwargs):
+        from django.core.cache import cache
+
+        context = super().get_context_data(**kwargs)
+        context["balance_refresh_running"] = bool(cache.get(_BALANCE_REFRESH_LOCK))
+        return context
+
     def post(self, request, *args, **kwargs):
-        for member in Member.objects.all():
-            member.update_liabilites()
-        return redirect(request.path)
+        from django.core.cache import cache
+
+        if cache.get(_BALANCE_REFRESH_LOCK):
+            messages.info(
+                request,
+                _("Balance refresh is already running in the background."),
+            )
+        else:
+            import threading
+
+            threading.Thread(target=_run_balance_refresh, daemon=True).start()
+            messages.success(
+                request,
+                _("Balance refresh has been started in the background."),
+            )
+        return redirect("office:members.list")
 
 
 class MemberDisclosureView(MemberListMixin, TemplateView):
@@ -144,6 +193,46 @@ class MemberDisclosureView(MemberListMixin, TemplateView):
         return redirect("/members/list")
 
 
+def get_balance_reminder_template(config):
+    return config.balance_reminder_template or MailTemplate(
+        subject=default.BALANCE_REMINDER_SUBJECT, text=default.BALANCE_REMINDER_TEXT
+    )
+
+
+BALANCE_REMINDER_PLACEHOLDERS = ("name", "start", "end", "amount")
+
+
+def balance_reminder_amount(balance_amount):
+    """The outstanding amount of a balance as shown to the member."""
+    return format_with_currency(-balance_amount, long_form=True)
+
+
+def render_balance_reminder_text(text, *, name, start, end, amount):
+    """Fill in the placeholders of a balance reminder text.
+
+    Raises a ValidationError if the text cannot be rendered with these values.
+    """
+    available = ", ".join("{%s}" % name for name in BALANCE_REMINDER_PLACEHOLDERS)
+    try:
+        return text.format(name=name, start=start, end=end, amount=amount)
+    except KeyError as e:
+        raise ValidationError(
+            _(
+                "Unknown placeholder: %(placeholder)s. Available placeholders: %(available)s"
+            ),
+            code="unknown_placeholder",
+            params={"placeholder": "{%s}" % e.args[0], "available": available},
+        )
+    except (IndexError, AttributeError, ValueError, TypeError):
+        raise ValidationError(
+            _(
+                "The text contains an invalid placeholder. Available placeholders: %(available)s. Write %(open)s and %(close)s for literal curly braces."
+            ),
+            code="invalid_placeholder",
+            params={"available": available, "open": "{{", "close": "}}"},
+        )
+
+
 class MemberBalanceForm(forms.Form):
     start = forms.DateField(label=_("Start of balance timeframe"))
     end = forms.DateField(label=_("End of balance timeframe"))
@@ -161,25 +250,34 @@ class MemberBalanceForm(forms.Form):
         min_value=0,
     )
     subject = forms.CharField(label=_("Subject"))
-    text = forms.CharField(
-        label=_("Text"),
-        initial=_("""Hello {name},
-
-we wanted to let you know that within the time from {start}
-to {end} you incurred unpaid liabilities in the amount of
-
-   EUR {amount}
-
-Please settle this amount as soon as possible, or let us
-know if you think this email is incorrect."""),
-        widget=forms.Textarea,
-    )
+    text = forms.CharField(label=_("Text"), widget=forms.Textarea)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["start"].widget.attrs["class"] = " datepicker"
         self.fields["end"].widget.attrs["class"] = " datepicker"
         # TODO: set start/end
+        # The reminder template only suggests subject and text, both can be
+        # changed for every run. They are shown in the language the template
+        # is edited and rendered in.
+        config = Configuration.get_solo()
+        template = get_balance_reminder_template(config)
+        with override(config.language):
+            self.fields["subject"].initial = str(template.subject)
+            self.fields["text"].initial = str(template.text)
+
+    def clean_text(self):
+        text = self.cleaned_data["text"]
+        # Sample values of the same types as in a run, so that format specs
+        # such as {start:%d.%m.%Y} are checked as well.
+        render_balance_reminder_text(
+            text,
+            name="Name",
+            start=now().date(),
+            end=now().date(),
+            amount=balance_reminder_amount(Decimal("-1.00")),
+        )
+        return text
 
     def clean(self):
         cleaned_data = super().clean()
@@ -207,26 +305,43 @@ class MemberBalanceView(MemberListMixin, FormView):
         balance_cutoff = form.cleaned_data.get("balance_cutoff")
         text = form.cleaned_data.get("text")
         subject = form.cleaned_data.get("subject")
-        for member in members:
-            balance = None
-            try:
-                balance = member.create_balance(
-                    start=start, end=end, create_if_zero=create_if_zero
-                )
-                balance_count += 1 if balance else 0
-            except Exception:
-                errors += 1
-            if balance and (not balance_cutoff or balance.amount < -balance_cutoff):
-                mail = EMail.objects.create(
-                    to=member.email,
-                    balance=balance,
-                    text=text.format(
-                        name=member.name, start=start, end=end, amount=balance.amount
-                    ),
-                    subject=subject,
-                )
-                mail.members.add(member)
-                mails += 1
+        template = get_balance_reminder_template(Configuration.get_solo())
+        # A run that is aborted by an error leaves no balances or mails behind.
+        # Balances that cannot be created for single members are counted and
+        # skipped, as before.
+        try:
+            with transaction.atomic():
+                for member in members:
+                    balance = None
+                    try:
+                        with transaction.atomic():
+                            balance = member.create_balance(
+                                start=start, end=end, create_if_zero=create_if_zero
+                            )
+                        balance_count += 1 if balance else 0
+                    except Exception:
+                        errors += 1
+                    # Only a deficit greater than the cutoff is reminded of.
+                    if balance and balance.amount < -(balance_cutoff or 0):
+                        EMail.for_member(
+                            member,
+                            balance=balance,
+                            text=render_balance_reminder_text(
+                                text,
+                                name=member.name,
+                                start=form.cleaned_data["start"],
+                                end=form.cleaned_data["end"],
+                                amount=balance_reminder_amount(balance.amount),
+                            ),
+                            subject=subject,
+                            reply_to=template.reply_to,
+                            bcc=template.bcc,
+                            template=template if template.pk else None,
+                        ).save()
+                        mails += 1
+        except ValidationError as e:
+            form.add_error("text", e)
+            return self.form_invalid(form)
         message = str(
             _(
                 "{balance_count} balances were created and {mail_count} reminder emails were placed in the outbox."
@@ -235,10 +350,8 @@ class MemberBalanceView(MemberListMixin, FormView):
         if errors:
             message += " " + str(
                 _(
-                    "{errors} balances could not be created due to errors. Presumably, these members already have balances overlapping this timeframe.".format(
-                        errors=errors
-                    )
-                )
+                    "{errors} balances could not be created due to errors. Presumably, these members already have balances overlapping this timeframe."
+                ).format(errors=errors)
             )
         messages.success(self.request, message)
         return redirect("/members/list")
@@ -339,12 +452,9 @@ class MemberListExportView(
             },
         )
 
-        if form.cleaned_data["export_format"].startswith("csv"):
-            return self.export_csv(
-                header, data, csv_format=form.cleaned_data["export_format"]
-            )
-
-        return redirect(self.request.get_full_path())
+        return self.export_csv(
+            header, data, csv_format=form.cleaned_data["export_format"]
+        )
 
     def export_csv(self, header, data, csv_format="default"):
         class EchoBOM:
@@ -433,7 +543,10 @@ class MemberListImportView(FormView):
             },
         )
 
-        return importer["form_valid"](self, form)
+        try:
+            return importer["form_valid"](self, form)
+        except MemberImportError:
+            return redirect("office:members.list.import")
 
 
 def get_encoding(form):
@@ -455,6 +568,18 @@ def create_membership(membership_parms, member):
                     membership_parms[k], languages=[settings.LANGUAGE_CODE, "en"]
                 )
         Membership.objects.create(member=member, **membership_parms)
+
+
+class MemberImportError(Exception):
+    """Raised when an importer cannot process the uploaded file.
+
+    Importers signal failure by raising instead of returning a redirect: a
+    redirect is a normal return, so the enclosing ``transaction.atomic`` would
+    commit whatever the importer wrote before it noticed the problem. Raising
+    unwinds the atomic block and leaves the member data unchanged. The view
+    catches this and redirects to the import form, where the error message
+    added by the importer is shown.
+    """
 
 
 @transaction.atomic  # noqa
@@ -483,7 +608,7 @@ def default_csv_form_valid(view, form, dialect="excel"):
                                 k.strip()
                             ),
                         )
-                        return redirect(view.request.get_full_path())
+                        return redirect("office:members.list.import")
 
             do_update = False
             have_changes = False
@@ -550,7 +675,7 @@ def default_csv_form_valid(view, form, dialect="excel"):
                             fields["_internal_last_transaction"].name,
                         ),
                     )
-                    return redirect(view.request.get_full_path())
+                    raise MemberImportError
 
                 member.log(view, ".created")
                 member.save()
@@ -638,7 +763,7 @@ class MemberCreateView(FormView):
             ]
             context["additional_information"] = "\n".join(responses).strip()
             config.welcome_member_template.to_mail(
-                email=form.instance.email, context=context
+                member=form.instance, context=context
             )
         if config.welcome_office_template:
             context = {"member_name": form.instance.name}
@@ -790,10 +915,87 @@ class MemberDataView(MemberView):
     def get_context_data(self, *args, **kwargs):
         context = super().get_context_data(*args, **kwargs)
         context["forms"] = self.get_forms()
+        context["change_proposals"] = self.get_object().change_proposals.all()
         return context
+
+    def handle_proposal(self, request):
+        """Accept or reject a single member change proposal. Returns True if a
+        proposal action was handled (and the caller should redirect)."""
+        member = self.get_object()
+        for key in request.POST:
+            if key.startswith("accept_") or key.startswith("reject_"):
+                action, _sep, raw_id = key.partition("_")
+                proposal = member.change_proposals.filter(pk=raw_id).first()
+                if proposal is None:
+                    return True
+                if action == "accept":
+                    self.accept_proposal(member, proposal)
+                else:
+                    member.log(
+                        self,
+                        ".data.proposal.rejected",
+                        field=proposal.field_id,
+                        value=proposal.new_value,
+                    )
+                    proposal.delete()
+                    messages.success(request, _("The proposed change was rejected."))
+                return True
+        return False
+
+    def accept_proposal(self, member, proposal):
+        if proposal.field_id == PGP_REGISTRATION_FIELD:
+            try:
+                fingerprint = normalize_fingerprint(proposal.new_value)
+            except ValueError:
+                messages.error(
+                    self.request,
+                    _("The proposed PGP fingerprint is invalid and was not applied."),
+                )
+                return
+            key = import_member_key(member, fingerprint, PGPKeySource.KEYSERVER)
+            member.log(
+                self,
+                ".data.proposal.accepted",
+                field=proposal.field_id,
+                value=key.fingerprint,
+                status=key.status,
+            )
+            proposal.delete()
+            messages.success(self.request, _("The proposed change was applied."))
+            return
+
+        field = member.get_fields().get(proposal.field_id)
+        if field is None:
+            proposal.delete()
+            messages.error(
+                self.request,
+                _("The proposed field no longer exists and was discarded."),
+            )
+            return
+        model_field = model_field_for(member, field)
+        try:
+            value = model_field.formfield(required=False).clean(proposal.new_value)
+        except ValidationError:
+            messages.error(
+                self.request,
+                _("The proposed value for %(field)s is invalid and was not applied.")
+                % {"field": field.name},
+            )
+            return
+        field.setter(member, value)
+        member.log(
+            self,
+            ".data.proposal.accepted",
+            field=proposal.field_id,
+            value=proposal.new_value,
+        )
+        proposal.delete()
+        messages.success(self.request, _("The proposed change was applied."))
 
     @transaction.atomic
     def post(self, *args, **kwargs):
+        if self.handle_proposal(self.request):
+            return redirect(reverse("office:members.data", kwargs=self.kwargs))
         any_changed = False
         form_list = self.get_forms()
         for form in form_list:
@@ -810,6 +1012,81 @@ class MemberDataView(MemberView):
             messages.success(self.request, _("Your changes have been saved."))
             update_member.send_robust(sender=self.request, form_list=form_list)
         return redirect(reverse("office:members.data", kwargs=self.kwargs))
+
+
+class MemberPGPView(MemberView):
+    template_name = "office/member/pgp.html"
+
+    def get_context_data(self, *args, **kwargs):
+        fingerprint_form = kwargs.pop("fingerprint_form", None)
+        upload_form = kwargs.pop("upload_form", None)
+        context = super().get_context_data(*args, **kwargs)
+        member = self.get_member()
+        context["pgp_keys"] = member.pgp_keys.all()
+        context["fingerprint_form"] = fingerprint_form or MemberPGPFingerprintForm(
+            prefix="fingerprint"
+        )
+        context["upload_form"] = upload_form or MemberPGPKeyUploadForm(prefix="upload")
+        return context
+
+    def render_invalid_form(self, **kwargs):
+        self.object = self.get_object()
+        return self.render_to_response(self.get_context_data(**kwargs))
+
+    def get_pgp_key(self, member, key_pk):
+        try:
+            return MemberPGPKey.objects.get(member=member, pk=key_pk)
+        except (MemberPGPKey.DoesNotExist, ValueError):
+            messages.error(self.request, _("The PGP key could not be found."))
+            return None
+
+    @transaction.atomic
+    def post(self, *args, **kwargs):
+        member = self.get_member()
+        if "deactivate_key" in self.request.POST:
+            key = self.get_pgp_key(member, self.request.POST["deactivate_key"])
+            if key is None:
+                return redirect(reverse("office:members.pgp", kwargs=self.kwargs))
+            key.is_active = False
+            key.save(update_fields=["is_active"])
+            key.log(self, ".deactivated", fingerprint=key.fingerprint)
+            messages.success(self.request, _("The PGP key was deactivated."))
+            return redirect(reverse("office:members.pgp", kwargs=self.kwargs))
+        elif "delete_key" in self.request.POST:
+            key = self.get_pgp_key(member, self.request.POST["delete_key"])
+            if key is None:
+                return redirect(reverse("office:members.pgp", kwargs=self.kwargs))
+            fingerprint = key.fingerprint
+            key.log(self, ".deleted", fingerprint=fingerprint, status=key.status)
+            key.delete()
+            messages.success(self.request, _("The PGP key was deleted."))
+            return redirect(reverse("office:members.pgp", kwargs=self.kwargs))
+        elif "submit_fingerprint" in self.request.POST:
+            form = MemberPGPFingerprintForm(self.request.POST, prefix="fingerprint")
+            if form.is_valid():
+                key = import_member_key(
+                    member,
+                    form.cleaned_data["fingerprint"],
+                    PGPKeySource.KEYSERVER,
+                )
+                key.log(
+                    self, ".imported", fingerprint=key.fingerprint, status=key.status
+                )
+                messages.success(self.request, _("The PGP key import was queued."))
+                return redirect(reverse("office:members.pgp", kwargs=self.kwargs))
+            return self.render_invalid_form(fingerprint_form=form)
+        else:
+            form = MemberPGPKeyUploadForm(self.request.POST, prefix="upload")
+            if form.is_valid():
+                key = form.save(commit=False)
+                key.member = member
+                key.save()
+                key.log(
+                    self, ".uploaded", fingerprint=key.fingerprint, status=key.status
+                )
+                messages.success(self.request, _("The PGP public key was saved."))
+                return redirect(reverse("office:members.pgp", kwargs=self.kwargs))
+            return self.render_invalid_form(upload_form=form)
 
 
 class MemberFinanceView(MemberView):
@@ -925,6 +1202,11 @@ class MultipleFormsMixin:
     def get_operations(self):
         raise NotImplementedError
 
+    def get_redirect_url(self):
+        """Return the URL to redirect to after a POST, unless a callback
+        returned a response of its own."""
+        raise NotImplementedError
+
     def mangle_button(self, name, prefix):
         return f"submit_{prefix}_{name}"
 
@@ -972,7 +1254,7 @@ class MultipleFormsMixin:
         if retval:
             return retval
 
-        return redirect(self.request.get_full_path())
+        return redirect(self.get_redirect_url())
 
 
 class MemberOperationsView(MultipleFormsMixin, MemberView):
@@ -1030,6 +1312,9 @@ class MemberOperationsView(MultipleFormsMixin, MemberView):
         )
 
         return retval
+
+    def get_redirect_url(self):
+        return reverse("office:members.operations", kwargs={"pk": self.get_object().pk})
 
     @transaction.atomic
     def adjust_balance(self, form, active_buttons):
@@ -1142,7 +1427,7 @@ class MemberOperationsView(MultipleFormsMixin, MemberView):
                 ]
                 context["additional_information"] = "\n".join(responses).strip()
                 config.leave_member_template.to_mail(
-                    email=form.instance.member.email, context=context
+                    member=form.instance.member, context=context
                 )
             if config.leave_office_template:
                 context = {

@@ -3,7 +3,6 @@ from contextlib import suppress
 from pathlib import Path
 from urllib.parse import urlparse
 
-from django.utils.crypto import get_random_string
 from django.utils.translation import gettext_lazy as _
 
 try:
@@ -12,7 +11,8 @@ except ImportError:  # pragma: no cover - fallback for very old Pythons
     from importlib_metadata import entry_points as _entry_points  # type: ignore
 
 from byro.common.settings.config import build_config
-from byro.common.settings.utils import log_initial
+from byro.common.settings.secret import get_or_create_secret
+from byro.common.settings.utils import log_initial, resolve_oidc_staff_group
 
 config, config_files = build_config()
 CONFIG = config
@@ -56,6 +56,7 @@ INSTALLED_APPS = [
     "djangoformsetjs",
     "solo.apps.SoloAppConfig",
     "django_select2",
+    "django_otp",
     "byro.common.apps.CommonConfig",
     "byro.bookkeeping.apps.BookkeepingConfig",
     "byro.documents.apps.DocumentsConfig",
@@ -63,9 +64,15 @@ INSTALLED_APPS = [
     "byro.members.apps.MemberConfig",
     "byro.office.apps.OfficeConfig",
     "byro.public.apps.PublicConfig",
+    "byro.mfa.apps.MFAConfig",
     "byro.plugins.profile.ProfilePluginConfig",
     "byro.plugins.sepa.SepaPluginConfig",
     "annoying",
+    "rest_framework",
+    "rest_framework.authtoken",
+    "drf_spectacular",
+    "django_filters",
+    "byro.api",
 ]
 
 PLUGINS = []
@@ -95,21 +102,15 @@ SESSION_COOKIE_NAME = "byro_session"
 SESSION_COOKIE_SECURE = config.getboolean(
     "site", "https", fallback=SITE_URL.startswith("https:")
 )
+# Trust X-Forwarded-Proto only when an administrator confirms that a reverse
+# proxy sits in front of byro. Deliberately independent from ``https``: cookie
+# security and trusting proxy headers are separate decisions.
+if config.getboolean("site", "trust_proxy"):
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 if config.has_option("site", "secret"):
     SECRET_KEY = config.get("site", "secret")
 else:
-    SECRET_FILE = os.path.join(DATA_DIR, ".secret")
-    if os.path.exists(SECRET_FILE):
-        with open(SECRET_FILE) as f:
-            SECRET_KEY = f.read().strip()
-    else:
-        chars = "abcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*(-_=+)"
-        SECRET_KEY = get_random_string(50, chars)
-        with open(SECRET_FILE, "w") as f:
-            os.chmod(SECRET_FILE, 0o600)
-            if hasattr(os, "chown"):
-                os.chown(SECRET_FILE, os.getuid(), os.getgid())
-            f.write(SECRET_KEY)
+    SECRET_KEY = get_or_create_secret(os.path.join(DATA_DIR, ".secret"))
 
 
 ## DATABASE SETTINGS
@@ -204,6 +205,10 @@ else:
     EMAIL_USE_TLS = config.getboolean("mail", "tls")
     EMAIL_USE_SSL = config.getboolean("mail", "ssl")
 
+## PGP SETTINGS
+BYRO_PGP_BACKEND = config.get("pgp", "backend")
+BYRO_PGP_HOME = config.get("pgp", "home", fallback="")
+
 
 ## I18N SETTINGS
 USE_I18N = True
@@ -232,7 +237,14 @@ FORMS_URLFIELD_ASSUME_HTTPS = True
 OIDC_ISSUER_URL = config.get("oidc", "issuer_url", fallback="").strip()
 OIDC_CLIENT_ID = config.get("oidc", "client_id", fallback="").strip()
 OIDC_CLIENT_SECRET = config.get("oidc", "client_secret", fallback="").strip()
+# admin_group is the deprecated name of staff_group. OIDC_ADMIN_GROUP only keeps
+# the raw value for the system checks, everything else uses OIDC_STAFF_GROUP.
 OIDC_ADMIN_GROUP = config.get("oidc", "admin_group", fallback="").strip()
+OIDC_STAFF_GROUP, OIDC_GROUP_CONFLICT = resolve_oidc_staff_group(
+    config.get("oidc", "staff_group", fallback=""), OIDC_ADMIN_GROUP
+)
+OIDC_SUPERUSER_GROUP = config.get("oidc", "superuser_group", fallback="").strip()
+OIDC_SYNC_GROUPS = config.getboolean("oidc", "sync_groups", fallback=False)
 OIDC_AUTO_CREATE_ACCOUNT = config.getboolean(
     "oidc", "auto_create_account", fallback=False
 )
@@ -264,9 +276,11 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django_otp.middleware.OTPMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "byro.common.middleware.PermissionMiddleware",
+    "byro.mfa.middleware.MFAMiddleware",
     "byro.common.middleware.SettingsMiddleware",
 ]
 
@@ -328,6 +342,26 @@ with suppress(ImportError):
     INSTALLED_APPS.append("debug_toolbar")
     MIDDLEWARE.insert(2, "debug_toolbar.middleware.DebugToolbarMiddleware")
 
+
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework.authentication.TokenAuthentication",
+    ],
+    "DEFAULT_PERMISSION_CLASSES": [
+        "byro.api.permissions.HasBackendAccess",
+    ],
+    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
+    "PAGE_SIZE": 50,
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "DEFAULT_FILTER_BACKENDS": ["django_filters.rest_framework.DjangoFilterBackend"],
+}
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "byro API",
+    "DESCRIPTION": "REST API for byro membership administration",
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+}
 
 COMPRESS_ENABLED = COMPRESS_OFFLINE = not DEBUG
 COMPRESS_PRECOMPILERS = (("text/x-scss", "django_libsass.SassCompiler"),)

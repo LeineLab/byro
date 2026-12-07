@@ -5,12 +5,23 @@ on:
     branches: [ main ]
     paths:
       - 'src/**'
+      - 'deploy/**'
+      - '.dockerignore'
+      - '.github/scripts/**'
+      - '.github/workflows/ci-cd.yml'
   pull_request:
     branches: [ main ]
     paths:
       - 'src/**'
+      - 'deploy/**'
+      - '.dockerignore'
+      - '.github/scripts/**'
+      - '.github/workflows/ci-cd.yml'
   release:
     types: [published]
+
+permissions:
+  contents: read
 
 env:
   REGISTRY: ghcr.io
@@ -25,12 +36,12 @@ jobs:
     name: "[Style] isort"
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Set up Python 3.12
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: actions/cache@v5
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-${{ hashFiles('src/setup.py') }}
@@ -46,12 +57,12 @@ jobs:
     name: "[Style] flake8"
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Set up Python 3.12
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: actions/cache@v5
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-${{ hashFiles('src/setup.py') }}
@@ -67,12 +78,12 @@ jobs:
     name: "[Style] black"
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Set up Python 3.12
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: actions/cache@v5
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-${{ hashFiles('src/setup.py') }}
@@ -88,12 +99,12 @@ jobs:
     name: "[Style] DjHTML"
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Set up Python 3.12
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: actions/cache@v5
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-${{ hashFiles('src/setup.py') }}
@@ -117,8 +128,8 @@ jobs:
           - database: mysql
             python-version: '3.13'
     steps:
-      - uses: actions/checkout@v6
-      - uses: getong/mariadb-action@v1.1
+      - uses: actions/checkout@v7
+      - uses: getong/mariadb-action@v1.11
         with:
           mariadb version: '10.7'
           mysql database: 'byro'
@@ -132,10 +143,10 @@ jobs:
           postgresql password: 'postgres'
         if: matrix.database == 'postgres'
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-      - uses: actions/cache@v5
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-${{ hashFiles('**/setup.py') }}
@@ -164,15 +175,17 @@ jobs:
         working-directory: ./src
       - name: Run tests
         working-directory: ./src
-        run: python -m pytest --reruns=3 -nauto -p no:sugar --cov=./ --cov-report=xml --maxfail=100 tests
+        run: python -m pytest --reruns=3 -nauto -p no:sugar --cov=byro --cov-report=xml --maxfail=100 tests
         env:
           BYRO_CONFIG_FILE: 'tests/byro.${{ matrix.database }}.cfg'
-      #- name: Upload coverage
-      #  uses: codecov/codecov-action@v3
-      #  with:
-      #    files: src/coverage.xml
-      #    fail_ci_if_error: true
-      #  if: matrix.database == 'postgres' && matrix.python-version == '3.10'
+      - name: Upload coverage
+        uses: codecov/codecov-action@v7
+        with:
+          files: ./src/coverage.xml
+          disable_search: true
+          fail_ci_if_error: true
+          token: ${{ secrets.CODECOV_TOKEN }}
+        if: matrix.database == 'postgres' && matrix.python-version == '3.12'
 
   build-python-package:
     name: 🔨 Build python package
@@ -182,14 +195,15 @@ jobs:
       - style-black
       - style-djhtml
       - testing
+      - deploy-scripts
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: 🏗 Set up Python 3.12
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: actions/cache@v5
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-${{ hashFiles('src/setup.py') }}
@@ -244,19 +258,54 @@ jobs:
         with:
           skip-existing: true
 
-  build-docker-image:
-    name: 🔨 Build docker image
-    needs: build-python-package
+  deploy-scripts:
+    name: "[Deploy] shellcheck, checksums, bats"
     runs-on: ubuntu-22.04
     steps:
+      - uses: actions/checkout@v7
+      - name: 🔎 shellcheck
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q shellcheck
+          shellcheck -x deploy/byroctl deploy/install.sh deploy/entrypoint.sh .github/scripts/*.sh deploy/tests/helpers/bin/*
+      - name: 🔎 SHA256SUMS is current
+        run: .github/scripts/deploy-checksums.sh --check
+      - name: 🔎 plugin catalog is well-formed
+        run: .github/scripts/check-plugin-catalog.sh
+      - name: 🏗 Install bats
+        uses: bats-core/bats-action@4.1.0
+        with:
+          support-install: false
+          assert-install: false
+          detik-install: false
+          file-install: false
+      - name: 🧪 bats
+        run: bats --print-output-on-failure deploy/tests
+
+  build-docker-image:
+    name: 🔨 Build docker image (${{ matrix.platform }})
+    needs: build-python-package
+    # Both platforms the release publishes, each built and smoke-tested natively.
+    # linux/arm64 is not a cheaper copy of amd64: libsass ships no arm64 wheel
+    # and is compiled in the builder stage, which only this build exercises
+    # before the release does.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-22.04
+            cache-scope: amd64
+          - platform: linux/arm64
+            runner: ubuntu-22.04-arm
+            cache-scope: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
       - name: 🏗 Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
       - name: 🏗 Set byro version
         run: sed -i 's/__version__.*/__version__ = "${{ github.event.release.tag_name }}"/' byro/__init__.py
         if: github.event_name == 'release' && github.event.action == 'published'
         working-directory: ./src
-      - name: 🏗 Setup QEMU
-        uses: docker/setup-qemu-action@v4
       - name: 🏗 Setup Docker buildx
         uses: docker/setup-buildx-action@v4
       - name: 🏗 Extract metadata (tags, labels) for Docker
@@ -267,17 +316,49 @@ jobs:
       - name: 🏗 Build Docker image
         uses: docker/build-push-action@v7
         with:
-          context: src
-          platforms: linux/amd64
+          context: .
+          file: deploy/Dockerfile
+          platforms: ${{ matrix.platform }}
           push: false
           load: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          tags: ${{ steps.meta.outputs.tags }}
+          # one cache scope per platform: parallel exports into the same scope
+          # overwrite each other
+          cache-from: type=gha,scope=${{ matrix.cache-scope }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.cache-scope }}
+          tags: byro-ci:smoke
           labels: ${{ steps.meta.outputs.labels }}
-      - name: 🔎 Inspect Docker image
-        if: false
-        run: docker image inspect ${{ steps.meta.outputs.tags }}
+      - name: 🔎 healthcheck.py parses
+        # the shell scripts are linted in deploy-scripts, which this job depends on
+        run: python3 -m py_compile deploy/healthcheck.py
+      - name: 🔎 Validate Compose files
+        run: .github/scripts/validate-compose.sh
+      - name: 🔎 Smoke test Docker image
+        run: .github/scripts/smoke-test-image.sh byro-ci:smoke
+      - name: 🧪 byroctl install/plugins/update against the image
+        env:
+          # the plugin image is built FROM the daemon-local test image; only the
+          # docker-driver builder sees it, not the container builder of setup-buildx
+          BUILDX_BUILDER: default
+        run: .github/scripts/byroctl-integration.sh byro-ci smoke "$RUNNER_TEMP/byro-it" 18345
+      - name: 🧪 install.sh bootstrap (dry run and real run from the local source, with a plugin)
+        env:
+          BYROCTL_SOURCE_DIR: ${{ github.workspace }}/deploy
+          BYROCTL_ADMIN_PASSWORD: ci-only-Passw0rd
+          BUILDX_BUILDER: default
+        run: |
+          printf 'BYRO_RELEASE_VERSION=v0.0.0\n' > "$RUNNER_TEMP/stable.env"
+          BYROCTL_STABLE_FILE="$RUNNER_TEMP/stable.env" deploy/install.sh --root "$RUNNER_TEMP/byro-boot" --dry-run --plugin ./testplugin 2>&1 \
+            | tee /dev/stderr | grep -q "plugins given via --plugin"
+          mkdir -p "$RUNNER_TEMP/byro-boot/plugins"
+          cp -R deploy/tests/fixtures/byro-testplugin "$RUNNER_TEMP/byro-boot/plugins/testplugin"
+          deploy/install.sh --root "$RUNNER_TEMP/byro-boot" --no-symlink --version smoke --non-interactive --no-pull \
+            --admin-user admin --admin-email admin@example.org --plugin ./testplugin \
+            --set BYRO_DEPLOY_IMAGE_REPO=byro-ci --set COMPOSE_PROJECT_NAME=byro-boot \
+            --set BYRO_SITE_URL=http://localhost --set BYRO_HTTPS=false --set BYROCTL_PROXY=none --set BYRO_DEPLOY_PORT=18346
+          "$RUNNER_TEMP/byro-boot/byroctl" --root "$RUNNER_TEMP/byro-boot" config check
+          "$RUNNER_TEMP/byro-boot/byroctl" --root "$RUNNER_TEMP/byro-boot" plugin list | grep -q './testplugin'
+          (cd "$RUNNER_TEMP/byro-boot" && docker compose down -v --remove-orphans)
+          docker rmi byro-boot-plugins:smoke
 
   push-docker-image:
     name: 🔨 Push Docker image to GitHub Packages
@@ -289,7 +370,7 @@ jobs:
       contents: read
     steps:
       - name: 🏗 Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
       - name: 🏗 Set byro version
         run: sed -i 's/__version__.*/__version__ = "${{ github.event.release.tag_name }}"/' src/byro/__init__.py
         if: github.event_name == 'release' && github.event.action == 'published'
@@ -300,7 +381,7 @@ jobs:
       - name: 🏗 Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
       - name: 🏗 Login to DockerHub
-        uses: docker/login-action@v4
+        uses: docker/login-action@v4.7.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -313,10 +394,25 @@ jobs:
       - name: 🏗 Build container image
         uses: docker/build-push-action@v7
         with:
-          context: src
+          context: .
+          file: deploy/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+  update-stable:
+    name: ⬆ Point stable at the release
+    # last step of a release: stable never names a release whose image or
+    # package is missing. Pre-releases do not move the pointer.
+    needs:
+      - pypi-publish
+      - push-docker-image
+    if: github.event_name == 'release' && github.event.action == 'published' && !github.event.release.prerelease
+    permissions:
+      contents: write
+    uses: ./.github/workflows/stable.yml
+    with:
+      tag: ${{ github.event.release.tag_name }}

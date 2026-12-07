@@ -2,6 +2,7 @@ from django.urls import include, path, re_path
 
 from .views import (
     accounts,
+    api_token,
     dashboard,
     documents,
     mails,
@@ -36,6 +37,26 @@ urlpatterns = [
         "settings/users/<int:pk>/",
         users.UserDetailView.as_view(),
         name="settings.users.detail",
+    ),
+    path(
+        "settings/api-token",
+        api_token.ApiTokenView.as_view(),
+        name="settings.api-token",
+    ),
+    path(
+        "settings/api-token/regenerate",
+        api_token.ApiTokenRegenerateView.as_view(),
+        name="settings.api-token.regenerate",
+    ),
+    path(
+        "settings/users/<int:pk>/disable-password",
+        users.UserPasswordDisableView.as_view(),
+        name="settings.users.disable-password",
+    ),
+    path(
+        "settings/users/<int:pk>/revoke-api-token",
+        users.UserApiTokenRevokeView.as_view(),
+        name="settings.users.revoke-api-token",
     ),
     path("settings", settings.ConfigurationView.as_view(), name="settings.base"),
     path("", dashboard.DashboardView.as_view(), name="dashboard"),
@@ -93,6 +114,7 @@ urlpatterns = [
                 ),
                 path("log", members.MemberLogView.as_view(), name="members.log"),
                 path("mails", members.MemberMailsView.as_view(), name="members.mails"),
+                path("pgp", members.MemberPGPView.as_view(), name="members.pgp"),
                 path(
                     "documents",
                     members.MemberDocumentsView.as_view(),
@@ -105,34 +127,45 @@ urlpatterns = [
         ),
     ),
     re_path(
-        r"^transactions/(?P<pk>\d+)/",
+        r"^transactions/(?P<pk>\d+)/\Z",
         transactions.TransactionDetailView.as_view(),
         name="finance.transactions.detail",
     ),
     re_path(
-        "^upload/list", upload.UploadListView.as_view(), name="finance.uploads.list"
+        r"^upload/list\Z", upload.UploadListView.as_view(), name="finance.uploads.list"
     ),
     re_path(
-        r"^upload/process/(?P<pk>\d+)",
+        r"^upload/process/(?P<pk>\d+)\Z",
         upload.UploadProcessView.as_view(),
         name="finance.uploads.process",
     ),
     re_path(
-        r"^upload/match/(?P<pk>\d+)",
+        r"^upload/match/(?P<pk>\d+)\Z",
         upload.UploadMatchView.as_view(),
         name="finance.uploads.match",
     ),
-    re_path("^upload/add", upload.CsvUploadView.as_view(), name="finance.uploads.add"),
     re_path(
-        "^documents/add", documents.DocumentUploadView.as_view(), name="documents.add"
+        r"^upload/add\Z",
+        upload.BankTransactionImportView.as_view(),
+        name="finance.uploads.add",
     ),
     re_path(
-        r"^documents/(?P<pk>\d+)/(?P<filename>[^/]+)",
+        r"^documents/add\Z",
+        documents.DocumentUploadView.as_view(),
+        name="documents.add",
+    ),
+    path(
+        "documents/<int:pk>/download",
         documents.DocumentDownloadView.as_view(),
         name="documents.download",
     ),
     re_path(
-        r"^documents/(?P<pk>\d+)",
+        r"^documents/(?P<pk>\d+)/(?P<filename>[^/]+)\Z",
+        documents.DocumentLegacyDownloadView.as_view(),
+        name="documents.download.legacy",
+    ),
+    re_path(
+        r"^documents/(?P<pk>\d+)\Z",
         documents.DocumentDetailView.as_view(),
         name="documents.detail",
     ),

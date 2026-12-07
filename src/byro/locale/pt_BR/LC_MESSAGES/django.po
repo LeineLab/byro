@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: byro\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2023-07-04 14:58-0300\n"
+"POT-Creation-Date: 2026-03-21 20:17+0000\n"
 "Language: pt-br\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -172,8 +172,8 @@ msgid "Association URL"
 msgstr "URL da Associação"
 
 #: byro/common/models/configuration.py:39
-msgid "Statute of limitations"
-msgstr "Prazo de prescrição"
+msgid "Statute of limitations in months"
+msgstr "Prazo de prescrição em meses"
 
 #: byro/common/models/configuration.py:41
 msgid "For which interval can you make members pay their outstanding fees?"
@@ -400,179 +400,116 @@ msgstr "Documento diverso"
 msgid "Registration form"
 msgstr "Formulário de registro"
 
-#: byro/documents/models.py:49
+#: byro/documents/models.py:85
 #, python-brace-format
 msgid ""
-"\n"
 "Hi, {name},\n"
 "\n"
 "Please find attached a document we wanted to send you/that you requested.\n"
 "\n"
 "Thank you,\n"
-"{association}\n"
+"{association}"
 msgstr ""
-"\n"
 "Olá, {name},\n"
 "\n"
 "Em anexo encontra-se um documento que queríamos lhe enviar/que você "
 "solicitou.\n"
 "\n"
 "Obrigado,\n"
-"{association}\n"
+"{association}"
 
-#: byro/documents/models.py:113
+#: byro/mails/default.py:77
 #, python-brace-format
-msgid "[{association}] Your document"
-msgstr "[{association}] Seu documento"
+msgid ""
+"Hello,\n"
+"\n"
+"A document from {association} is attached to this email."
+msgstr ""
+
+#: byro/mails/default.py:75
+#, python-brace-format
+msgid "Your document from {association}"
+msgstr ""
 
 #: byro/mails/default.py:4
-msgid "Welcome, latest member!"
-msgstr "Boas-vindas, última associada!"
+#, python-brace-format
+msgid "Welcome to {name}"
+msgstr ""
 
 #: byro/mails/default.py:7
 #, python-brace-format
 msgid ""
-"Hi,\n"
+"Hello {member_name},\n"
 "\n"
-"welcome to {name}! You're now officially our latest member. Your member ID\n"
-"is {number}. If you have any questions relating to your member fees or\n"
-"you want to update your member data, please contact us at {contact}.\n"
+"Welcome to {name}! Your member number is {number}.\n"
 "\n"
-"{additional_information}\n"
+"If you have questions about your membership fees or want to update your "
+"details, please contact us at {contact}.\n"
 "\n"
-"Thanks,\n"
-"the robo clerk"
+"{additional_information}"
 msgstr ""
-"Oi,\n"
-"\n"
-"boas-vindas a {name}! Agora você é oficialmente nossa pessoa associada mais "
-"recente.\n"
-"Seu ID de associação é {number}. Se você tiver alguma dúvida sobre as taxas "
-"de associação ou\n"
-"você deseja atualizar seus dados de associada entre em contato conosco em "
-"{contact}.\n"
-"\n"
-"{additional_information}\n"
-"\n"
-"Obrigado,\n"
-"o robo escriturário"
 
 #: byro/mails/default.py:20
-msgid "[byro] New member"
-msgstr "[byro] Nova pessoa associada"
+#, python-brace-format
+msgid "[byro] New member: {member_name}"
+msgstr ""
 
 #: byro/mails/default.py:23
 #, python-brace-format
 msgid ""
-"Hi,\n"
+"A new member has been added: {member_name}\n"
 "\n"
-"we have a new member: {member_name}\n"
-"\n"
-"{additional_information}\n"
-"\n"
-"Thanks,\n"
-"the robo clerk"
+"{additional_information}"
 msgstr ""
-"Olá,\n"
-"\n"
-"temos uma nova pessoa associada: {member_name}\n"
-"\n"
-"{additional_information}\n"
-"\n"
-"Obrigado,\n"
-"o robo escriturário"
 
 #: byro/mails/default.py:34
-msgid "Goodbye!"
-msgstr "Até logo!"
+msgid "End of your membership"
+msgstr ""
 
 #: byro/mails/default.py:37
 #, python-brace-format
 msgid ""
-"Hi,\n"
+"Hello {member_name},\n"
 "\n"
-"we are sorry that you will leave us at {end}.\n"
+"Your membership in {name} ends on {end}.\n"
 "\n"
-"{additional_information}\n"
-"\n"
-"Thanks,\n"
-"the robo clerk"
+"{additional_information}"
 msgstr ""
-"Olá,\n"
-"\n"
-"lamentamos que você nos deixe em {end}.\n"
-"\n"
-"{additional_information}\n"
-"\n"
-"Obrigado,\n"
-"o robo escriturário"
 
 #: byro/mails/default.py:49
-msgid "[byro] Membership termination"
-msgstr "[byro] Encerramento de associação"
+#, python-brace-format
+msgid "[byro] End of membership: {member_name}"
+msgstr ""
 
 #: byro/mails/default.py:53
 #, python-brace-format
 msgid ""
-"Hi,\n"
+"The membership of {member_name} ends on {end}.\n"
 "\n"
-"{member_name} will leave us at {end}.\n"
-"\n"
-"{additional_information}\n"
-"\n"
-"Thanks,\n"
-"the robo clerk"
+"{additional_information}"
 msgstr ""
-"Olá,\n"
-"\n"
-"{member_name} nos deixará em {end}.\n"
-"\n"
-"{additional_information}\n"
-"\n"
-"Obrigado,\n"
-"o robo escriturário"
 
 #: byro/mails/default.py:64
 #, python-brace-format
-msgid "Your {association_name} data record (#{number})"
-msgstr "Seu registro de dados para {association_name} (#{number})"
+msgid "Your data at {association_name} (member number {number})"
+msgstr ""
 
 #: byro/mails/default.py:68
 #, python-brace-format
 msgid ""
-"Hi,\n"
+"Hello,\n"
 "\n"
-"We're writing you to let you know about the data we have currently stored "
-"about\n"
-"yourself and your membership.\n"
+"This is an overview of the data {association_name} currently stores about "
+"you and your membership.\n"
 "\n"
-"Your current balance is {balance}.\n"
+"Your current balance is {balance}. A negative balance means that fees are "
+"outstanding.\n"
 "\n"
 "{data}\n"
 "\n"
-"If these records are outdated or incorrect, please let us know as a response "
-"to\n"
-"this email.\n"
-"\n"
-"Thanks,\n"
-"the robo clerk"
+"If anything is outdated or incorrect, please reply to this email and let us "
+"know."
 msgstr ""
-"Olá,\n"
-"\n"
-"Estamos escrevendo para informá-lo sobre os dados que armazenamos atualmente "
-"sobre\n"
-"você e sua associação.\n"
-"\n"
-"Seu saldo atual é {balance}.\n"
-"\n"
-"{data}\n"
-"\n"
-"Se esses registros estiverem desatualizados ou incorretos, informe-nos em "
-"resposta a\n"
-"este e-mail.\n"
-"\n"
-"Obrigado,\n"
-"o robo escriturário"
 
 #: byro/mails/models.py:18 byro/mails/models.py:112
 #: byro/office/templates/office/mails/outbox.html:25
@@ -630,15 +567,24 @@ msgstr "CC"
 msgid "Sent at"
 msgstr "Enviado em"
 
-#: byro/mails/models.py:195
+#: byro/mails/default.py
 #, python-brace-format
-msgid "You are receiving this email due to your membership in {name}."
-msgstr "Você está recebendo este e-mail devido à sua associação em {name}."
-
-#: byro/mails/models.py:199
-#, python-brace-format
-msgid "You can see your member page at this URL: {url}"
-msgstr "Você pode ver sua página de associada nesta URL: {url}"
+msgid ""
+"Best regards\n"
+"Your membership team\n"
+"\n"
+"-- \n"
+"{association_name}\n"
+"{association_address}\n"
+"{association_url}"
+msgstr ""
+"Atenciosamente\n"
+"Equipe de gestão de associados\n"
+"\n"
+"-- \n"
+"{association_name}\n"
+"{association_address}\n"
+"{association_url}"
 
 #: byro/members/models.py:153
 msgid "Membership number/ID"
@@ -997,7 +943,12 @@ msgstr "Geral"
 msgid "Users"
 msgstr "Usuárias"
 
-#: byro/office/templates/office/base.html:116
+#: byro/office/templates/office/base.html:101
+#: byro/office/templates/office/settings/api_token.html:6
+msgid "API Token"
+msgstr "Token de API"
+
+#: byro/office/templates/office/base.html:119
 msgid "Log"
 msgstr "Log"
 
@@ -1425,6 +1376,18 @@ msgstr "Número"
 msgid "Refresh"
 msgstr "Atualizar"
 
+#: byro/office/templates/office/member/list.html
+msgid "Refreshing…"
+msgstr "Atualizando…"
+
+#: byro/office/views/members.py
+msgid "Balance refresh is already running in the background."
+msgstr "A atualização de saldo já está em execução em segundo plano."
+
+#: byro/office/views/members.py
+msgid "Balance refresh has been started in the background."
+msgstr "A atualização de saldo foi iniciada em segundo plano."
+
 #: byro/office/templates/office/member/list_export.html:9
 msgid ""
 "Select the export format and fields to be exported, then press 'Export'."
@@ -1598,27 +1561,29 @@ msgstr "versão %(byro_version)s"
 
 #: byro/office/templates/office/settings/about.html:20
 msgid ""
-"<p>byro is free software released under the Apache license.</p> "
-"<p>Originally written by Tobias Kunze (<a href=\"https://github.com/"
-"rixx\"><i class=\"fa fa-github\"></i> rixx</a>), with contributions by "
-"Henryk Plötz (<a href=\"https://github.com/henryk\"><i class=\"fa fa-"
-"github\"></i> henryk</a>), luto (<a href=\"https://github.com/luto\"><i "
-"class=\"fa fa-github\"></i> luto</a>), Andreas Madsack (<a href=\"https://"
-"github.com/mfa\"><i class=\"fa fa-github\"></i> mfa</a>), and <a "
-"href=\"https://github.com/byro/byro/graphs/contributors\">several others</a>."
-"</p> <p>The byro logo was graciously provided by Markus Kempken (<a "
+"<p>byro is free software released under the <a href=\"https://github.com/"
+"byro/byro/blob/main/LICENSE\">GNU Affero General Public License v3</a> "
+"(AGPL-3.0-only).</p> <p>Originally written by Tobias Kunze (<a "
+"href=\"https://github.com/rixx\"><i class=\"fa fa-github\"></i> rixx</a>), "
+"with contributions by Henryk Plötz (<a href=\"https://github.com/henryk\"><i "
+"class=\"fa fa-github\"></i> henryk</a>), luto (<a href=\"https://github.com/"
+"luto\"><i class=\"fa fa-github\"></i> luto</a>), Andreas Madsack (<a "
+"href=\"https://github.com/mfa\"><i class=\"fa fa-github\"></i> mfa</a>), and "
+"<a href=\"https://github.com/byro/byro/graphs/contributors\">several others</"
+"a>.</p> <p>The byro logo was graciously provided by Markus Kempken (<a "
 "href=\"http://enigmation.de\">enigmation.de</a>).</p>"
 msgstr ""
-"<p>byro é um software livre lançado sob a licença Apache.</p> "
-"<p>Originalmente escrito por Tobias Kunze (<a href=\"https://github.com/"
-"rixx\"><i class=\"fa fa-github\"></i> rixx</a>), com contribuições de Henryk "
-"Plötz (<a href=\"https://github.com/henryk\"><i class=\"fa fa-github\"></i> "
-"henryk</a>), luto (<a href=\"https://github.com/luto\"><i class=\"fa fa-"
-"github\"></i> luto</a>), Andreas Madsack (<a href=\"https://github.com/"
-"mfa\"><i class=\"fa fa-github\"></i> mfa</a>), e  <a href=\"https://github."
-"com/byro/byro/graphs/contributors\">muitas outras pessoas</a>.</p> <p>O logo "
-"do byro foi graciosamente fornecido por Markus Kempken (<a href=\"http://"
-"enigmation.de\">enigmation.de</a>).</p>"
+"<p>byro é um software livre lançado sob a <a href=\"https://github.com/byro/"
+"byro/blob/main/LICENSE\">GNU Affero General Public License v3</a> (AGPL-3.0-"
+"only).</p> <p>Originalmente escrito por Tobias Kunze (<a href=\"https://"
+"github.com/rixx\"><i class=\"fa fa-github\"></i> rixx</a>), com "
+"contribuições de Henryk Plötz (<a href=\"https://github.com/henryk\"><i "
+"class=\"fa fa-github\"></i> henryk</a>), luto (<a href=\"https://github.com/"
+"luto\"><i class=\"fa fa-github\"></i> luto</a>), Andreas Madsack (<a "
+"href=\"https://github.com/mfa\"><i class=\"fa fa-github\"></i> mfa</a>), e  "
+"<a href=\"https://github.com/byro/byro/graphs/contributors\">muitas outras "
+"pessoas</a>.</p> <p>O logo do byro foi graciosamente fornecido por Markus "
+"Kempken (<a href=\"http://enigmation.de\">enigmation.de</a>).</p>"
 
 #: byro/office/templates/office/settings/about.html:40
 msgid "Installed plugins"
@@ -1631,6 +1596,22 @@ msgstr "Encontre mais plugins online…"
 #: byro/office/templates/office/settings/about.html:57
 msgid "Find plugins online …"
 msgstr "Encontre plug-ins on-line…"
+
+#: byro/office/templates/office/settings/api_token.html:8
+msgid "Use this token to authenticate API requests:"
+msgstr "Use este token para autenticar requisições à API:"
+
+#: byro/office/templates/office/settings/api_token.html:13
+msgid "Include it in requests as:"
+msgstr "Inclua nas requisições como:"
+
+#: byro/office/templates/office/settings/api_token.html:18
+msgid "Regenerate token? The old token will stop working immediately."
+msgstr "Regenerar token? O token antigo deixará de funcionar imediatamente."
+
+#: byro/office/templates/office/settings/api_token.html:19
+msgid "Regenerate token"
+msgstr "Regenerar token"
 
 #: byro/office/templates/office/settings/log.html:5
 msgid "Audit Log"
@@ -1691,6 +1672,31 @@ msgstr "Adicionar usuária …"
 #: byro/office/templates/office/user/detail.html:5
 msgid "User"
 msgstr "Usuária"
+
+#: byro/office/templates/office/user/detail.html:8
+msgid "Password disabled – user cannot log in with a password"
+msgstr "Senha desativada – usuário não pode entrar com senha"
+
+#: byro/office/templates/office/user/detail.html:9
+#: byro/office/templates/office/user/list.html:30
+msgid "Password disabled"
+msgstr "Senha desativada"
+
+#: byro/office/templates/office/user/detail.html:28
+msgid "Disable password for this user? They will no longer be able to log in with a password."
+msgstr "Desativar a senha desta pessoa? Ela não poderá mais entrar com senha."
+
+#: byro/office/templates/office/user/detail.html:29
+msgid "Disable password"
+msgstr "Desativar senha"
+
+#: byro/office/templates/office/user/detail.html:35
+msgid ""
+"This user's password is disabled. Set a new password above to re-enable "
+"password login."
+msgstr ""
+"A senha desta pessoa está desativada. Defina uma nova senha acima para "
+"reativar o login com senha."
 
 #: byro/office/templates/office/user/list.html:10
 msgid "Add new user"
@@ -1833,28 +1839,19 @@ msgstr "corte de saldo"
 msgid "Only members with a deficit greater than this will receive an email."
 msgstr "Apenas os membros com um défice superior a este receberão um e-mail."
 
-#: byro/office/views/members.py:167
+#: byro/mails/default.py:65
 #, python-brace-format
 msgid ""
 "Hello {name},\n"
 "\n"
-"we wanted to let you know that within the time from {start}\n"
-"to {end} you incurred unpaid liabilities in the amount of\n"
+"According to our records, membership fees for the period from {start} to "
+"{end} are still outstanding:\n"
 "\n"
-"   EUR {amount}\n"
+"    {amount}\n"
 "\n"
-"Please settle this amount as soon as possible, or let us\n"
-"know if you think this email is incorrect."
+"Please pay this amount as soon as possible. If you think this is a mistake, "
+"please reply to this email."
 msgstr ""
-"Olá {name},\n"
-"\n"
-"gostaríamos de informar que dentro de {start}\n"
-"para {end} você incorreu em responsabilidades não pagas no valor de\n"
-"\n"
-"   {amount}\n"
-"\n"
-"Por favor, liquide este valor o mais rápido possível, ou deixe-nos\n"
-"saber se você acha que este e-mail está incorreto."
 
 #: byro/office/views/members.py:191
 msgid "End must be in the past!"
@@ -2002,6 +1999,14 @@ msgstr "O upload não pôde ser processado: "
 #: byro/office/views/users.py:11
 msgid "Password"
 msgstr "Senha"
+
+#: byro/office/views/users.py:89
+msgid "You cannot disable your own password."
+msgstr "Você não pode desativar sua própria senha."
+
+#: byro/office/views/users.py:99
+msgid "The user's password has been disabled."
+msgstr "A senha da pessoa usuária foi desativada."
 
 #: byro/plugins/profile/models.py:13
 msgid "Nick"
