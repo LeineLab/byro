@@ -99,10 +99,12 @@ def password_login_disabled():
 
 
 def sso_error_redirect():
-    """Redirect back to the login page after a failed SSO attempt, marked so the
-    page is shown (with the error) instead of immediately bouncing to the IdP
-    again when password login is disabled."""
-    return redirect(f"{reverse('common:login')}?sso_error=1")
+    """Redirect back to the login page after a failed SSO attempt. With password
+    login disabled the redirect is marked, so the page is shown (with the error)
+    instead of immediately bouncing to the IdP again."""
+    if password_login_disabled():
+        return redirect(f"{reverse('common:login')}?sso_error=1")
+    return redirect("common:login")
 
 
 @method_decorator(never_cache, name="dispatch")
@@ -200,18 +202,18 @@ def reject_login_without_backend_access(request, user, sso=False):
         user=user,
         action_type="byro.common.login.no_access",
     )
-    if sso and password_login_disabled():
-        return sso_error_redirect()
-    return redirect("common:login")
+    return sso_error_redirect() if sso else redirect("common:login")
 
 
 def logout_view(request: HttpRequest) -> HttpResponseRedirect:
     log_out(request)
     messages.info(request, _("You have been logged out."))
-    # The loggedout marker stops the login page from immediately bouncing back to
-    # the identity provider when password login is disabled, so the user is not
-    # silently logged in again by an still-active IdP session.
-    return redirect(f"{reverse('common:login')}?loggedout=1")
+    if password_login_disabled():
+        # The loggedout marker stops the login page from immediately bouncing
+        # back to the identity provider, so the user is not silently logged in
+        # again by a still-active IdP session.
+        return redirect(f"{reverse('common:login')}?loggedout=1")
+    return redirect("/")
 
 
 class LogInfoView(TemplateView):
@@ -311,8 +313,10 @@ class OIDCCallbackView(View):
                 user = get_or_create_user(claims, access_token)
             except OIDCGroupError:
                 # Not in a group that may sign in to the office: no account is
-                # created and no office session is started. Members get their
-                # own member page instead.
+                # created and no office session is started. With member_login,
+                # they get their own member page instead of an error.
+                if not settings.OIDC_MEMBER_LOGIN:
+                    raise
                 return self.redirect_to_memberpage(request, claims, access_token)
 
             if not user.is_active:

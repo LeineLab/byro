@@ -228,7 +228,7 @@ def test_unverified_user_can_log_out(client, mfa_user, configuration, login_user
     login_user(client, mfa_user)
     response = client.get(reverse("common:logout"))
     assert response.status_code == 302
-    assert response.url == reverse("common:login") + "?loggedout=1"
+    assert response.url == "/"
     response = client.get(reverse("office:dashboard"))
     assert response.url.startswith(reverse("common:login"))
 

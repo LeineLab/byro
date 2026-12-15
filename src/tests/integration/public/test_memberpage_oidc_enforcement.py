@@ -6,6 +6,7 @@ OIDC_ON = dict(
     OIDC_ISSUER_URL="https://issuer.example",
     OIDC_CLIENT_ID="client",
     OIDC_ENFORCE_MEMBERPAGE_LOGIN=True,
+    OIDC_MEMBER_LOGIN=True,
 )
 
 
@@ -80,6 +81,7 @@ def test_office_login_bypasses_enforcement(
     OIDC_ISSUER_URL="",
     OIDC_CLIENT_ID="",
     OIDC_ENFORCE_MEMBERPAGE_LOGIN=True,
+    OIDC_MEMBER_LOGIN=True,
 )
 def test_enforcement_noop_without_oidc_configured(
     member, membership, client, configuration

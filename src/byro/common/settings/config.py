@@ -76,6 +76,10 @@ CONFIG = {
             "default": "preferred_username",
             "env": os.getenv("BYRO_OIDC_USERNAME_FIELD"),
         },
+        "member_login": {
+            "default": "false",
+            "env": os.getenv("BYRO_OIDC_MEMBER_LOGIN"),
+        },
         "enforce_memberpage_login": {
             "default": "false",
             "env": os.getenv("BYRO_OIDC_ENFORCE_MEMBERPAGE_LOGIN"),

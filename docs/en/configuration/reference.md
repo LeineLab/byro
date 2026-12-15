@@ -219,6 +219,40 @@ variant trusts the identity provider to enforce MFA for OIDC sessions; see
 - **Environment variable:** `BYRO_OIDC_USERNAME_FIELD`
 - **Default:** `'preferred_username'`
 
+### `member_login`
+
+- Sends a user who signs in through OIDC but is not a member of `staff_group`
+  or `superuser_group` to their own member page, instead of rejecting the
+  login. byro finds the member by the verified email address of the OIDC
+  login. If several members share that address (a family with one address),
+  the user chooses one. No account is created and no Office session started.
+- Needs `staff_group`: without it every OIDC user may sign in to the Office.
+  The email address has to be verified by the identity provider
+  (`email_verified`).
+- **Environment variable:** `BYRO_OIDC_MEMBER_LOGIN`
+- **Default:** `False` (a user outside the groups is rejected)
+
+### `enforce_memberpage_login`
+
+- A [member page](../usage/member-page.md) then opens only with a matching
+  OIDC login (verified email address equals the member's address) or an Office
+  login. The secret token in the link is no longer enough.
+- Only works together with `member_login`, as members get no OIDC session
+  otherwise. Has no effect while OIDC is not configured.
+- **Environment variable:** `BYRO_OIDC_ENFORCE_MEMBERPAGE_LOGIN`
+- **Default:** `False`
+
+### `disable_password_login`
+
+- Turns off the username and password form and sends users straight to the
+  identity provider. After a failed SSO login or a logout the login page is
+  shown with the SSO button, so nobody is signed in again by accident.
+- Has no effect while OIDC is not configured or its configuration is
+  ambiguous (see `admin_group`), so a misconfiguration cannot lock everybody
+  out.
+- **Environment variable:** `BYRO_OIDC_DISABLE_PASSWORD_LOGIN`
+- **Default:** `False`
+
 ## The database section
 
 ### `name`

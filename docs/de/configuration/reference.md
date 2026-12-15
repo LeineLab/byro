@@ -223,6 +223,43 @@ durchsetzt; lies vor der Auswahl [Mehr-Faktor-Authentifizierung](../administrati
 - **Umgebungsvariable:** `BYRO_OIDC_USERNAME_FIELD`
 - **Standard:** `'preferred_username'`
 
+### `member_login`
+
+- Schickt einen Benutzer, der sich per OIDC anmeldet, aber weder in
+  `staff_group` noch in `superuser_group` ist, auf die eigene Mitgliederseite,
+  statt die Anmeldung abzuweisen. byro findet das Mitglied über die
+  verifizierte E-Mail-Adresse der OIDC-Anmeldung. Teilen sich mehrere Mitglieder
+  die Adresse (eine Familie mit einer Adresse), wählt der Benutzer eines aus.
+  Es wird kein Konto angelegt und keine Office-Sitzung gestartet.
+- Braucht `staff_group`: Ohne sie darf jeder OIDC-Benutzer ins Office. Die
+  E-Mail-Adresse muss vom Identity-Provider verifiziert sein
+  (`email_verified`).
+- **Umgebungsvariable:** `BYRO_OIDC_MEMBER_LOGIN`
+- **Standard:** `False` (ein Benutzer außerhalb der Gruppen wird abgewiesen)
+
+### `enforce_memberpage_login`
+
+- Eine [Mitgliederseite](../usage/member-page.md) öffnet sich dann nur noch mit
+  einer passenden OIDC-Anmeldung (verifizierte E-Mail-Adresse entspricht der
+  Adresse des Mitglieds) oder einer Office-Anmeldung. Das geheime Token im Link
+  reicht nicht mehr.
+- Wirkt nur zusammen mit `member_login`, weil Mitglieder sonst keine
+  OIDC-Sitzung bekommen. Ohne konfiguriertes OIDC hat die Option keine Wirkung.
+- **Umgebungsvariable:** `BYRO_OIDC_ENFORCE_MEMBERPAGE_LOGIN`
+- **Standard:** `False`
+
+### `disable_password_login`
+
+- Schaltet das Formular für Benutzername und Passwort ab und leitet direkt zum
+  Identity-Provider weiter. Nach einer fehlgeschlagenen SSO-Anmeldung oder einer
+  Abmeldung zeigt byro die Anmeldeseite mit dem SSO-Knopf, damit sich niemand
+  versehentlich sofort wieder anmeldet.
+- Wirkt nicht, solange OIDC nicht konfiguriert oder die Konfiguration
+  mehrdeutig ist (siehe `admin_group`), damit eine Fehlkonfiguration niemanden
+  aussperrt.
+- **Umgebungsvariable:** `BYRO_OIDC_DISABLE_PASSWORD_LOGIN`
+- **Standard:** `False`
+
 ## Abschnitt database
 
 ### `name`

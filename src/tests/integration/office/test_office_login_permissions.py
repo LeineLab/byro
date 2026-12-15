@@ -221,7 +221,7 @@ def test_staff_is_not_trapped_on_incomplete_installation(
 
     response = client.get(reverse("common:logout"))
     assert response.status_code == 302
-    assert response.url == reverse("common:login") + "?loggedout=1"
+    assert response.url == "/"
     assert SESSION_KEY not in client.session
     assert LogEntry.objects.get(action_type="byro.common.logout").user == user
 

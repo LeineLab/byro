@@ -23,7 +23,7 @@ def test_oidc_redirect_uri_uses_site_url():
 def test_user_outside_the_staff_group_raises_group_error():
     with pytest.raises(oidc.OIDCGroupError):
         oidc.get_or_create_user(
-            {"preferred_username": "joe", "groups": ["users"]}, "access-token"
+            {"preferred_username": "joe", "groups": ["users"], "preferred_username": "joe"}, "access-token"
         )
 
 
@@ -34,7 +34,9 @@ def test_group_error_is_an_oidc_error():
 
 
 @pytest.mark.django_db
-@override_settings(OIDC_STAFF_GROUP="", OIDC_SUPERUSER_GROUP="")
+@override_settings(
+    OIDC_STAFF_GROUP="", OIDC_SUPERUSER_GROUP="", OIDC_AUTO_CREATE_ACCOUNT=True
+)
 def test_without_staff_group_everybody_may_sign_in():
     user = oidc.get_or_create_user({"preferred_username": "joe"}, "access-token")
     assert user.username == "joe"
@@ -84,13 +86,14 @@ def _callback(client):
     OIDC_ISSUER_URL="https://issuer.example",
     OIDC_CLIENT_ID="client",
     OIDC_STAFF_GROUP="admins",
+    OIDC_MEMBER_LOGIN=True,
 )
 @patch(
     "byro.common.views.exchange_code",
     return_value={"id_token": "tok", "access_token": "at"},
 )
 def test_callback_non_admin_redirects_to_memberpage(mock_exchange, member, client):
-    claims = {"email": member.email, "email_verified": True, "groups": ["users"]}
+    claims = {"email": member.email, "email_verified": True, "groups": ["users"], "preferred_username": "joe"}
     with patch("byro.common.views.validate_id_token", return_value=claims):
         response = _callback(client)
 
@@ -109,6 +112,7 @@ def test_callback_non_admin_redirects_to_memberpage(mock_exchange, member, clien
     OIDC_ISSUER_URL="https://issuer.example",
     OIDC_CLIENT_ID="client",
     OIDC_STAFF_GROUP="admins",
+    OIDC_MEMBER_LOGIN=True,
 )
 @patch(
     "byro.common.views.exchange_code",
@@ -118,7 +122,7 @@ def test_callback_non_admin_shared_email_shows_selection(mock_exchange, member, 
     from byro.members.models import Member
 
     other = Member.objects.create(email=member.email, name="Second Family Member")
-    claims = {"email": member.email, "email_verified": True, "groups": ["users"]}
+    claims = {"email": member.email, "email_verified": True, "groups": ["users"], "preferred_username": "joe"}
     with patch("byro.common.views.validate_id_token", return_value=claims):
         response = _callback(client)
 
@@ -133,6 +137,7 @@ def test_callback_non_admin_shared_email_shows_selection(mock_exchange, member, 
     OIDC_ISSUER_URL="https://issuer.example",
     OIDC_CLIENT_ID="client",
     OIDC_STAFF_GROUP="admins",
+    OIDC_MEMBER_LOGIN=True,
 )
 @patch(
     "byro.common.views.exchange_code",
@@ -143,12 +148,13 @@ def test_callback_non_admin_unknown_email_shows_error(mock_exchange, client):
         "email": "stranger@example.com",
         "email_verified": True,
         "groups": ["users"],
+        "preferred_username": "stranger",
     }
     with patch("byro.common.views.validate_id_token", return_value=claims):
         response = _callback(client)
 
     assert response.status_code == 302
-    assert response.url == reverse("common:login") + "?sso_error=1"
+    assert response.url == reverse("common:login")
 
 
 @pytest.mark.django_db
@@ -156,6 +162,7 @@ def test_callback_non_admin_unknown_email_shows_error(mock_exchange, client):
     OIDC_ISSUER_URL="https://issuer.example",
     OIDC_CLIENT_ID="client",
     OIDC_STAFF_GROUP="admins",
+    OIDC_MEMBER_LOGIN=True,
     OIDC_AUTO_CREATE_ACCOUNT=True,
     OIDC_USERNAME_FIELD="preferred_username",
 )
@@ -183,6 +190,7 @@ def test_callback_admin_logs_into_office(mock_exchange, client):
     OIDC_ISSUER_URL="https://issuer.example",
     OIDC_CLIENT_ID="client",
     OIDC_STAFF_GROUP="admins",
+    OIDC_MEMBER_LOGIN=True,
     OIDC_AUTO_CREATE_ACCOUNT=True,
     OIDC_USERNAME_FIELD="preferred_username",
 )
@@ -221,6 +229,7 @@ def test_callback_non_admin_creates_no_account_with_auto_create(
     OIDC_ISSUER_URL="https://issuer.example",
     OIDC_CLIENT_ID="client",
     OIDC_STAFF_GROUP="admins",
+    OIDC_MEMBER_LOGIN=True,
     OIDC_AUTO_CREATE_ACCOUNT=True,
     OIDC_USERNAME_FIELD="preferred_username",
 )
@@ -251,3 +260,67 @@ def test_callback_admin_login_clears_stale_member_marker(mock_exchange, client):
     assert response.url == "/"
     assert "_auth_user_id" in client.session
     assert "oidc_member_email" not in client.session
+
+
+@pytest.mark.django_db
+@override_settings(
+    OIDC_ISSUER_URL="https://issuer.example",
+    OIDC_CLIENT_ID="client",
+    OIDC_STAFF_GROUP="admins",
+    OIDC_MEMBER_LOGIN=False,
+    OIDC_AUTO_CREATE_ACCOUNT=True,
+)
+@patch(
+    "byro.common.views.exchange_code",
+    return_value={"id_token": "tok", "access_token": "at"},
+)
+def test_callback_outside_the_group_is_rejected_without_member_login(
+    mock_exchange, member, client
+):
+    # The default: a user outside the staff group is turned away, as before
+    # member_login existed. No member page, no member marker, no account.
+    User = get_user_model()
+    before = User.objects.count()
+    claims = {
+        "email": member.email,
+        "email_verified": True,
+        "groups": ["users"],
+        "preferred_username": "joe",
+    }
+    with patch("byro.common.views.validate_id_token", return_value=claims):
+        response = _callback(client)
+
+    assert response.status_code == 302
+    assert response.url == reverse("common:login")
+    assert "oidc_member_email" not in client.session
+    assert "_auth_user_id" not in client.session
+    assert User.objects.count() == before
+    messages = [str(m) for m in response.wsgi_request._messages]
+    assert any("not a member of a group" in m for m in messages)
+
+
+@pytest.mark.django_db
+@override_settings(
+    OIDC_ISSUER_URL="https://issuer.example",
+    OIDC_CLIENT_ID="client",
+    OIDC_STAFF_GROUP="admins",
+    OIDC_MEMBER_LOGIN=True,
+    OIDC_DISABLE_PASSWORD_LOGIN=True,
+)
+@patch(
+    "byro.common.views.exchange_code",
+    return_value={"id_token": "tok", "access_token": "at"},
+)
+def test_error_redirect_is_marked_with_password_login_disabled(mock_exchange, client):
+    # Without the marker the login page would send the user straight back to
+    # the identity provider.
+    claims = {
+        "email": "stranger@example.com",
+        "email_verified": True,
+        "groups": ["users"],
+        "preferred_username": "stranger",
+    }
+    with patch("byro.common.views.validate_id_token", return_value=claims):
+        response = _callback(client)
+
+    assert response.url == reverse("common:login") + "?sso_error=1"

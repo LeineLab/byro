@@ -103,6 +103,9 @@ BYRO_PGP_HOME=/var/byro/data/gnupg
 # also removes them. Keep a local superuser with a password in that case.
 #BYRO_OIDC_SYNC_GROUPS=false
 #BYRO_OIDC_USERNAME_FIELD=preferred_username
+#BYRO_OIDC_MEMBER_LOGIN=false
+#BYRO_OIDC_ENFORCE_MEMBERPAGE_LOGIN=false
+#BYRO_OIDC_DISABLE_PASSWORD_LOGIN=false
 
 # ---------------------------------------------------------------------------
 # Container behaviour (rarely needed)

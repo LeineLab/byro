@@ -44,8 +44,13 @@ class OIDCMemberPageMixin:
         return response
 
     def memberpage_login_enforced(self):
-        """Whether member pages are gated behind a matching OIDC login."""
-        return bool(settings.OIDC_ENFORCE_MEMBERPAGE_LOGIN and is_oidc_configured())
+        """Whether member pages are gated behind a matching OIDC login. Without
+        member_login nobody could get such a session, so it has no effect then."""
+        return bool(
+            settings.OIDC_ENFORCE_MEMBERPAGE_LOGIN
+            and settings.OIDC_MEMBER_LOGIN
+            and is_oidc_configured()
+        )
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
