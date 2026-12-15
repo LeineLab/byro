@@ -1,6 +1,6 @@
 # REST API
 
-byro has a REST API for members, memberships and member documents, built
+byro has a REST API for members, memberships, member documents and mails to members, built
 with
 [Django REST Framework](https://www.django-rest-framework.org/) and
 [drf-spectacular](https://drf-spectacular.readthedocs.io/).
@@ -47,6 +47,13 @@ endpoints for the superuser-only functions (settings, user management, log).
 | `/api/v1/members/<id>/memberships/<id>/` | GET, PUT, PATCH, DELETE | read, change, delete one membership |
 | `/api/v1/members/<id>/documents/` | GET, POST | list a member's documents, upload a new one (see below) |
 | `/api/v1/members/<id>/documents/<id>/` | GET | read the metadata of one document |
+| `/api/v1/members/<id>/documents/<id>/download/` | GET | download the file of one document |
+| `/api/v1/members/<id>/mails/` | GET, POST | list the mails to a member, create one (outbox or send at once, see below) |
+| `/api/v1/members/<id>/mails/<id>/` | GET, DELETE | read one mail, delete an unsent one |
+| `/api/v1/mails/outbox/` | GET | list all mails that wait in the outbox |
+| `/api/v1/mails/outbox/send/` | POST | send the outbox or selected mails (see below) |
+| `/api/v1/mails/outbox/delete/` | POST | delete selected mails from the outbox (see below) |
+| `/api/v1/members/<id>/mails/<id>/send/` | POST | send a mail from the outbox |
 
 **There is no delete method for members themselves** (`DELETE
 /api/v1/members/<id>/` is not allowed) - matching the Office, where a member
@@ -133,19 +140,81 @@ created together or not at all. As with an upload in the Office, a file
 without a document can remain in the storage when creating the document fails
 after the file was written.
 
+`GET /api/v1/members/<id>/documents/<id>/download/` returns the file. It is
+always sent as an attachment (`Content-Disposition: attachment`), named like a
+download in the Office (see [Downloading](../usage/documents.md#downloading)).
+`Content-Type` is `application/pdf` or the image type for PDF files and images
+in PNG, JPEG, GIF or WebP format, detected from the content, and
+`application/octet-stream` for everything else. Any `Accept` header is
+accepted. The response has no JSON body, so check the status first: `404`
+for an unknown member, a document of another member, or a file that is
+missing in the storage. Compare the bytes with the `content_hash` from the
+metadata if you need to verify them.
+
 What the API does not do:
 
 * **No duplicate detection.** Uploading the same file twice creates two
   documents, as in the Office. An import that may run more than once can
   compare the `content_hash` values of the list first.
-* **No download.** The file content can only be fetched in the Office (see
-  [Downloading](../usage/documents.md#downloading)).
 * **No changing or deleting.** `PUT`, `PATCH` and `DELETE` answer `405`.
 
 An unknown member answers `404`, and so does a document that belongs to
 another member. byro itself does not limit the size of an upload. A reverse
 proxy in front of it may: nginx rejects request bodies above 1 MB unless
 `client_max_body_size` says otherwise.
+
+## Mails to members
+
+`/api/v1/members/<id>/mails/` lists the mails addressed to a member and
+creates new ones, `/api/v1/members/<id>/mails/<id>/send/` sends one that waits
+in the outbox. These are the same mails as in the Office (see
+[Mails](../usage/mails.md)), including the footer of mails to members.
+
+A mail is created with a `POST` (JSON or form data):
+
+| Field | Required | Value |
+|---|---|---|
+| `subject` | yes | up to 200 characters |
+| `text` | yes | the mail text |
+| `reply_to`, `cc`, `bcc` | no | one address or several, separated by commas |
+| `attachments` | no | list of ids of documents **of this member** |
+| `send` | no | `true` sends at once, `false` (default) stores the mail in the outbox |
+
+```console
+$ curl -H "Authorization: Token <your-token>" \
+    -H "Content-Type: application/json" \
+    -d '{"subject": "Your receipt", "text": "Dear member, ...", "send": true}' \
+    https://byro.example.org/api/v1/members/42/mails/
+```
+
+The recipient comes from the URL only and the address from the member's
+record; `to` and `to_type` in a request are ignored. A member without an
+email address is rejected with `400`. The response contains `id`, `subject`,
+`text`, `reply_to`, `cc`, `bcc`, `attachments`, `status` (`outbox` or `sent`)
+and `sent` (time of sending or `null`).
+
+If sending fails, the answer is `502` with `error` and the `mail`. The mail
+stays in the outbox, and `.../send/` can try again. Sending a mail that was
+sent already answers `409`. Sent mails cannot be changed, and there is no
+change method: use the Office for that. An unknown member and a mail
+of another member answer `404`.
+
+### Outbox
+
+`/api/v1/mails/outbox/` lists the unsent mails of all recipients, with
+`to_type` and `recipient` in addition to the mail fields.
+
+`POST /api/v1/mails/outbox/send/` sends the mails of the outbox. An optional
+`ids` list limits it to those mails. Every mail is sent on its own, so one
+that fails does not stop the others. The answer is `200` with `sent` (ids),
+`failed` (`id` and `error`) and `not_found` (ids that are not in the outbox,
+for example because they were sent already). Failed mails stay in the outbox.
+
+`POST /api/v1/mails/outbox/delete/` deletes the mails with the given `ids`
+for good; the list is required, there is no "delete everything". The answer
+has `deleted` and `not_found`. `DELETE /api/v1/members/<id>/mails/<id>/`
+deletes a single one. Sent mails are never deleted: the bulk endpoint lists
+them as `not_found`, the single one answers `409`.
 
 ## Architecture
 

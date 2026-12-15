@@ -2,23 +2,33 @@ from decimal import Decimal
 
 import django_filters
 from django.db import transaction
+from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, status
 from rest_framework.decorators import action
 from rest_framework.parsers import MultiPartParser
+from rest_framework.renderers import BaseRenderer
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet, ModelViewSet
 
 from byro.bookkeeping.special_accounts import SpecialAccounts
-from byro.documents.models import Document
+from byro.documents.models import Document, guess_mime_type
+from byro.mails.models import EMail, RecipientType
+from byro.mails.send import SendMailException
 from byro.members.models import Member, Membership
 
 from .serializers import (
     DocumentSerializer,
     DocumentUploadSerializer,
+    MemberMailCreateSerializer,
+    MemberMailSerializer,
     MemberSerializer,
     MembershipSerializer,
+    OutboxDeleteSerializer,
+    OutboxIdsSerializer,
+    OutboxMailSerializer,
 )
 
 
@@ -182,6 +192,18 @@ class MembershipViewSet(ModelViewSet):
         member.update_liabilites()
 
 
+class FileRenderer(BaseRenderer):
+    """Lets a client ask for any media type: the file is sent as it is."""
+
+    media_type = "*/*"
+    format = "file"
+    charset = None
+    render_style = "binary"
+
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        return data
+
+
 class MemberDocumentViewSet(
     mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericViewSet
 ):
@@ -198,6 +220,26 @@ class MemberDocumentViewSet(
         if getattr(self, "swagger_fake_view", False):
             return Document.objects.none()
         return Document.objects.filter(member=self.member)
+
+    @extend_schema(responses={(200, "*/*"): OpenApiTypes.BINARY})
+    @action(detail=True, methods=["get"], renderer_classes=[FileRenderer])  # urls.py repeats it
+    def download(self, request, *args, **kwargs):
+        """The file of the document. It is always sent as an attachment, with
+        the type detected from its content for PDF files and images."""
+        document = self.get_object()
+        try:
+            # FileResponse closes the handle when it is done
+            handle = document.open_file()
+        except FileNotFoundError:
+            raise Http404
+        document.mime_type_guessed = guess_mime_type(next(handle.chunks(), b""))
+        handle.seek(0)
+        return FileResponse(
+            handle,
+            content_type=document.inline_mime_type or "application/octet-stream",
+            as_attachment=True,
+            filename=document.download_filename,
+        )
 
     @extend_schema(
         request=DocumentUploadSerializer, responses={201: DocumentSerializer}
@@ -221,3 +263,151 @@ class MemberDocumentViewSet(
         return Response(
             self.get_serializer(document).data, status=status.HTTP_201_CREATED
         )
+
+
+class MemberMailViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.DestroyModelMixin,
+    GenericViewSet,
+):
+    """The mails to one member: stored in the outbox or sent."""
+
+    serializer_class = MemberMailSerializer
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        # The member comes from the URL only, and is looked up after the
+        # authentication and permission checks
+        self.member = get_object_or_404(Member.all_objects, pk=self.kwargs["member_pk"])
+
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):
+            return EMail.objects.none()
+        return EMail.objects.filter(
+            to_type=RecipientType.MEMBER, members=self.member
+        ).order_by("-pk")
+
+    def _error_response(self, mail, error):
+        return Response(
+            {
+                "error": str(error),
+                "mail": self.get_serializer(mail).data,
+            },
+            status=status.HTTP_502_BAD_GATEWAY,
+        )
+
+    @extend_schema(
+        request=MemberMailCreateSerializer,
+        responses={201: MemberMailSerializer, 502: None},
+    )
+    def create(self, request, *args, **kwargs):
+        context = {**self.get_serializer_context(), "member": self.member}
+        serializer = MemberMailCreateSerializer(data=request.data, context=context)
+        serializer.is_valid(raise_exception=True)
+        data = dict(serializer.validated_data)
+        attachments = data.pop("attachments", [])
+        send = data.pop("send")
+        with transaction.atomic():
+            mail = EMail.for_member(self.member, **data)
+            mail.save()
+            mail.attachments.set(attachments)
+        if send:
+            try:
+                mail.send()
+            except SendMailException as e:
+                # The mail stays in the outbox, and a delivery that did
+                # take place is recorded; sending again reaches the rest.
+                return self._error_response(mail, e)
+            mail.refresh_from_db()
+        return Response(self.get_serializer(mail).data, status=status.HTTP_201_CREATED)
+
+    @extend_schema(responses={204: None, 409: None})
+    def destroy(self, request, *args, **kwargs):
+        mail = self.get_object()
+        if mail.sent:
+            return Response(
+                {"error": "A sent mail cannot be deleted."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        mail.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @extend_schema(request=None, responses={200: MemberMailSerializer, 502: None})
+    @action(detail=True, methods=["post"])
+    def send(self, request, *args, **kwargs):
+        mail = self.get_object()
+        if mail.sent:
+            return Response(
+                {"error": "This mail has been sent already."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        try:
+            mail.send()
+        except SendMailException as e:
+            mail.refresh_from_db()
+            return self._error_response(mail, e)
+        except TypeError:
+            # sent by somebody else after it was loaded
+            return Response(
+                {"error": "This mail has been sent already."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        mail.refresh_from_db()
+        return Response(self.get_serializer(mail).data)
+
+
+class OutboxViewSet(mixins.ListModelMixin, GenericViewSet):
+    """The mails that wait to be sent, whoever they are addressed to."""
+
+    serializer_class = OutboxMailSerializer
+
+    def get_queryset(self):
+        return (
+            EMail.objects.filter(sent__isnull=True)
+            .order_by("pk")
+            .with_member_recipients()
+        )
+
+    def _selected(self, ids):
+        mails = {m.pk: m for m in self.get_queryset().filter(pk__in=ids)}
+        return mails, [pk for pk in ids if pk not in mails]
+
+    @extend_schema(request=OutboxIdsSerializer, responses={200: dict})
+    @action(detail=False, methods=["post"])
+    def send(self, request):
+        """Send the mails of the outbox, or the ones with the given ids. Every
+        mail is sent on its own: one that fails does not stop the others."""
+        serializer = OutboxIdsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        ids = serializer.validated_data.get("ids")
+        if ids is None:
+            mails, not_found = list(self.get_queryset()), []
+        else:
+            by_id, not_found = self._selected(ids)
+            mails = [by_id[pk] for pk in dict.fromkeys(ids) if pk in by_id]
+        sent, failed = [], []
+        for mail in mails:
+            try:
+                mail.send()
+            except SendMailException as e:
+                failed.append({"id": mail.pk, "error": str(e)})
+            except TypeError:
+                # sent by somebody else after it was loaded
+                not_found.append(mail.pk)
+            else:
+                sent.append(mail.pk)
+        return Response({"sent": sent, "failed": failed, "not_found": not_found})
+
+    @extend_schema(request=OutboxDeleteSerializer, responses={200: dict})
+    @action(detail=False, methods=["post"])
+    def delete(self, request):
+        """Delete the mails with the given ids from the outbox. Sent mails are
+        never deleted. The ids are required, there is no "delete everything"."""
+        serializer = OutboxDeleteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        mails, not_found = self._selected(serializer.validated_data["ids"])
+        with transaction.atomic():
+            for mail in mails.values():
+                mail.delete()
+        return Response({"deleted": list(mails), "not_found": not_found})
