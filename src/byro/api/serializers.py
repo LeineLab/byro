@@ -1,9 +1,13 @@
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from byro.documents.models import Document, get_document_category_names
 from byro.members.models import Member, Membership
 
 AUDIT_FIELDS = {"id", "member", "created", "modified", "created_by", "modified_by"}
+# Set by byro when a document is created, never by the client
+DOCUMENT_SERVER_FIELDS = ("member", "content_hash", "filename")
 
 
 @extend_schema_field({"type": "string", "format": "decimal", "example": "0.00"})
@@ -13,6 +17,11 @@ class BalanceField(serializers.DecimalField):
 
 @extend_schema_field({"type": "string", "format": "decimal", "example": "10.00"})
 class MembershipAmountField(serializers.DecimalField):
+    pass
+
+
+@extend_schema_field(OpenApiTypes.BINARY)
+class DocumentFileField(serializers.FileField):
     pass
 
 
@@ -123,3 +132,54 @@ class MemberSerializer(serializers.ModelSerializer):
                 profile.save()
 
         return instance
+
+
+class DocumentSerializer(serializers.ModelSerializer):
+    """A stored document. Documents that were not uploaded through the API can
+    lack a title or a date, and their category can come from a plugin that is
+    no longer installed."""
+
+    class Meta:
+        model = Document
+        fields = [
+            "id",
+            "title",
+            "date",
+            "category",
+            "direction",
+            "content_hash",
+            "filename",
+        ]
+        read_only_fields = fields
+
+
+class DocumentUploadSerializer(serializers.ModelSerializer):
+    document = DocumentFileField()
+
+    class Meta:
+        model = Document
+        fields = ["document", "title", "date", "category", "direction"]
+        # The model allows documents without a title or a date, an upload
+        # does not. A missing date gets the default of the model.
+        extra_kwargs = {
+            "title": {"required": True, "allow_null": False},
+            "date": {"allow_null": False},
+        }
+
+    def get_fields(self):
+        fields = super().get_fields()
+        fields["category"] = serializers.ChoiceField(
+            choices=sorted(get_document_category_names().items()),
+            default="byro.documents.misc",
+        )
+        return fields
+
+    def validate(self, attrs):
+        errors = {
+            name: ["This field is set by byro and must not be submitted."]
+            for name in DOCUMENT_SERVER_FIELDS
+            if name in self.initial_data
+        }
+        if errors:
+            raise serializers.ValidationError(errors)
+        return attrs
