@@ -7,6 +7,7 @@ from django.db.models import Q
 from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import redirect
 from django.urls import reverse
+from django.utils.cache import add_never_cache_headers
 from django.utils.timezone import now
 from django.utils.translation import gettext as _
 from django.views.generic import DetailView, ListView
@@ -33,11 +34,33 @@ class OIDCMemberPageMixin:
     def dispatch(self, request, *args, **kwargs):
         denied = self.enforce_oidc_login(request, kwargs.get("secret_token"))
         if denied is not None:
-            return denied
-        return super().dispatch(request, *args, **kwargs)
+            response = denied
+        else:
+            response = super().dispatch(request, *args, **kwargs)
+        # Member pages are private (token-secured, personal data): never let a
+        # browser or intermediary cache store them. This also prevents a stale
+        # page from being served out of the browser's back/forward cache.
+        add_never_cache_headers(response)
+        return response
+
+    def memberpage_login_enforced(self):
+        """Whether member pages are gated behind a matching OIDC login. Without
+        member_login nobody could get such a session, so it has no effect then."""
+        return bool(
+            settings.OIDC_ENFORCE_MEMBERPAGE_LOGIN
+            and settings.OIDC_MEMBER_LOGIN
+            and is_oidc_configured()
+        )
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        # When a matching OIDC login is required, the token link cannot be reused
+        # by others, so the "do not share this page" warning is hidden.
+        context["memberpage_login_enforced"] = self.memberpage_login_enforced()
+        return context
 
     def enforce_oidc_login(self, request, secret_token):
-        if not (settings.OIDC_ENFORCE_MEMBERPAGE_LOGIN and is_oidc_configured()):
+        if not self.memberpage_login_enforced():
             return None
         # Office staff (backend login) may always open member pages.
         if request.user.is_authenticated:

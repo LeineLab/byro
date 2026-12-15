@@ -1,79 +1,94 @@
-|byro|
-======
+.. raw:: html
 
-.. image:: https://img.shields.io/github/v/release/byro/byro
-   :target: https://github.com/byro/byro/releases/latest
-   :alt: GitHub release (with filter)
+   <p align="center">
+     <a href="https://github.com/byro/byro/releases/latest"><img src="https://img.shields.io/github/v/release/byro/byro" alt="Latest GitHub release"></a>
+     <a href="https://pypi.org/project/byro/"><img src="https://img.shields.io/pypi/v/byro" alt="PyPI version"></a>
+     <a href="https://github.com/byro/byro/actions/workflows/ci-cd.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/byro/byro/ci-cd.yml?branch=main&amp;label=CI%2FCD" alt="CI/CD status"></a>
+     <a href="https://codecov.io/gh/byro/byro"><img src="https://codecov.io/gh/byro/byro/branch/main/graph/badge.svg" alt="Code coverage"></a>
+     <a href="https://byro.readthedocs.io/en/latest/"><img src="https://img.shields.io/readthedocs/byro?label=docs" alt="Documentation status"></a>
+     <a href="https://github.com/byro/byro/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-lightgrey.svg" alt="AGPL-3.0-only license"></a>
+   </p>
 
-.. image:: https://img.shields.io/pypi/v/byro
-   :target: https://pypi.org/project/byro/
-   :alt: PyPI - Version
+.. raw:: html
 
-.. image:: https://github.com/byro/byro/actions/workflows/ci-cd.yml/badge.svg?branch=main
-   :target: https://github.com/byro/byro/actions/workflows/ci-cd.yml?query=branch%3Amain
-   :alt: CI/CD
+   <p align="center">
+     <img src="https://raw.githubusercontent.com/byro/byro/main/docs/en/img/logo/byro_128.png" alt="byro" width="128">
+   </p>
 
-.. image:: https://codecov.io/gh/byro/byro/branch/main/graph/badge.svg
-   :target: https://codecov.io/gh/byro/byro
-   :alt: Code coverage
+.. raw:: html
 
-.. image:: https://img.shields.io/codeclimate/maintainability/byro/byro.svg
-   :target: https://codeclimate.com/github/byro/byro
-   :alt: Code maintainability
+   <h1 align="center">byro</h1>
 
-.. image:: https://readthedocs.org/projects/byro/badge/?version=latest
-   :target: http://byro.readthedocs.io/
-   :alt: Documentation
+byro_ is a simple, self-hosted membership administration tool for small and
+medium-sized clubs, NGOs and associations, with a focus on the DACH region. It
+is stable, in active use in several communities and actively developed.
 
+byro is plugin-based so that organizations can adapt it to their own processes
+and local requirements. It is not a complete bookkeeping, event or ticketing
+system, and it does not offer a hosted default instance.
 
+Getting started
+---------------
 
-byro_ is a membership administration tool for small and medium sized
-clubs/NGOs/associations of all kinds, with a focus on the DACH region. While it
-is still a work in progress, it is already usable and in active use.
+* **Run byro for an organization:** The `installation guide`_ covers byroctl
+  (recommended), Docker Compose and bare-metal installations.
+* **Use an existing installation:** The `user guide`_ covers members, fees,
+  finances, documents and communication.
+* **Extend or improve byro:** Start with the `API and plugin documentation`_ or
+  `contributing`_.
 
-.. image:: https://raw.githubusercontent.com/byro/byro/main/docs/img/screenshots/office_dashboard.png
-
-Development and Production Setup
---------------------------------
-
-Please refer to the `development`_ or the `production documentation`_.
+.. image:: https://raw.githubusercontent.com/byro/byro/main/docs/en/img/screenshots/office_dashboard.png
+   :alt: byro Office dashboard
+   :width: 800px
 
 Features
 --------
 
+* Manage members, memberships and recurring fees.
+* Record and match payments; the official bank-file importer supports CAMT.053
+  and MT940.
+* Create documents, review and send mail, and keep member balances transparent.
+* Let members manage selected data and interact through the member area.
+* Protect Office accounts with multi-factor authentication.
+* Adapt byro through plugins and use its REST API for integrations.
 
-Planned features
-----------------
+Plugins
+-------
 
+Plugins are Python packages that extend byro with importers, member data,
+documents or whole features. Administrators can install the compatible official
+plugins listed in the `plugin catalog`_; see `plugin management`_ for their
+installation and maintenance. The `plugin development documentation`_ explains
+how to build one.
 
-Official Plugins
-----------------
+The GitHub `byro-plugin topic`_ is a place to discover community plugins, not
+an endorsement; byroctl never installs entries from it automatically.
 
-byro provides a rich API for plugins. See our `developer documentation`_ if you want to write a
-plugin. If you want your plugin to be officially recognized or listed here, please open an issue
-or a pull request.
+Contributing
+------------
 
-- `byro-mailman`_ provides integration with the mailman mailing list tool,
-  including automatic subscriptions, member lists, and removals.
-- `byro-gemeinnuetzigkeit`_ provides tools for German non-profits, most notably
-  receipts for membership fees and donations.
+Contributions to byro, its documentation and its plugins are welcome. See the
+`contributor documentation`_ for the development setup and contribution
+workflow.
 
-Inofficial Plugins
-------------------
+License
+-------
 
-Inofficial plugins are encouraged to add the `byro-plugin` tag if they are on
-GitHub. You can see all byro plugins on GitHub `here`_.
+byro is licensed under the GNU Affero General Public License, version 3.0 only
+(``AGPL-3.0-only``). Older versions of byro were released under the Apache
+License 2.0. The documentation in ``docs/`` is licensed under the Creative
+Commons Attribution-ShareAlike 4.0 International License (``CC-BY-SA-4.0``).
+See the `LICENSE`_ file for details, including the licensing history and the
+licenses of bundled third-party components.
 
-- `byro-shackspace`_ is an example for how a group can extend or modify byro to
-  fit their purpose, e.g. add custom mechanisms and save additional data.
-
-.. |byro| image:: https://raw.githubusercontent.com/byro/byro/main/docs/img/logo/byro_128.png
-   :alt: byro
-.. _developer documentation: http://byro.readthedocs.io/en/latest/
-.. _development: https://byro.readthedocs.io/en/latest/developer/setup.html
 .. _byro: https://byro.cloud
-.. _here: https://github.com/topics/byro-plugin
-.. _byro-mailman: https://github.com/byro/byro-mailman
-.. _byro-gemeinnuetzigkeit: https://github.com/byro/byro-gemeinnuetzigkeit
-.. _byro-shackspace: https://github.com/byro/byro-shackspace
-.. _production documentation: https://byro.readthedocs.io/en/latest/administrator/
+.. _installation guide: https://byro.readthedocs.io/en/latest/installation/overview/
+.. _user guide: https://byro.readthedocs.io/en/latest/usage/overview/
+.. _API and plugin documentation: https://byro.readthedocs.io/en/latest/administration/plugins/
+.. _contributing: https://byro.readthedocs.io/en/latest/development/overview/
+.. _plugin catalog: https://github.com/byro/byro/blob/main/deploy/plugin-catalog.conf
+.. _plugin management: https://byro.readthedocs.io/en/latest/administration/plugin-management/
+.. _plugin development documentation: https://byro.readthedocs.io/en/latest/development/plugins/overview/
+.. _byro-plugin topic: https://github.com/topics/byro-plugin
+.. _contributor documentation: https://byro.readthedocs.io/en/latest/development/contributing/
+.. _LICENSE: https://github.com/byro/byro/blob/main/LICENSE
